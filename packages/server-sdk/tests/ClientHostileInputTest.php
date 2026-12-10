@@ -109,7 +109,7 @@ final class ClientHostileInputTest extends TestCase
     public function testAPollingPauseFileThatEndsAtTheLargestIntegerIsReadAsNoPause(): void
     {
         $this->writeTheFileOfTheLocalStore(
-            'polling-pause-' . hash('sha256', $this->server->url . '/server/polling/v1') . '.json',
+            'polling-pause-' . hash('sha384', $this->server->url . '/server/polling/v1') . '.json',
             '{"sessionId":"session-1","recordedAt":1,"until":9223372036854775807,"pollFailed":true,'
             . '"refusalStatus":null}',
         );
@@ -256,7 +256,7 @@ final class ClientHostileInputTest extends TestCase
 
         self::assertNull($storedPayload);
         self::assertSame(
-            [implode(DIRECTORY_SEPARATOR, [$this->storagePath, hash('sha256', 'server-sdk-key'), 'payload.json'])],
+            [implode(DIRECTORY_SEPARATOR, [$this->storagePath, hash('sha384', 'server-sdk-key'), 'payload.json'])],
             array_column($logger->contextsLoggedAt(LogLevel::ERROR), 'file'),
         );
     }
@@ -357,7 +357,7 @@ final class ClientHostileInputTest extends TestCase
 
     private function writeTheFileOfTheLocalStore(string $name, string $contents): void
     {
-        $folder = $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', 'server-sdk-key');
+        $folder = $this->storagePath . DIRECTORY_SEPARATOR . hash('sha384', 'server-sdk-key');
         if (!is_dir($folder)) {
             mkdir($folder, 0o700);
         }

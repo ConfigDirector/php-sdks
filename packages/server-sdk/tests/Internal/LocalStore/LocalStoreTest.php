@@ -16,6 +16,13 @@ use Psr\Log\LogLevel;
 
 final class LocalStoreTest extends TestCase
 {
+    private const string FOLDER_NAME_OF_SERVER_SDK_KEY
+        = '99e826be50488bb9003379140b4378b7493a1f849da2b2422a755a7e89616fe08a37ed842c39f38a236e15eefba041de';
+
+    private const string POLLING_PAUSE_FILE_NAME_OF_THE_POLLED_URL = 'polling-pause-'
+        . '80e8c7b147fc0d992b372a223a401185edd387a4310bb17985d46a9096020cbfa21fba2df9c09e7e281484d2a78d1263'
+        . '.json';
+
     private string $storagePath;
 
     #[\Override]
@@ -121,7 +128,7 @@ final class LocalStoreTest extends TestCase
         );
     }
 
-    public function testTheStoreIsAFolderNamedByTheSha256DigestOfTheServerSdkKeyInsideTheStoragePath(): void
+    public function testTheStoreIsAFolderNamedByTheSha384DigestOfTheServerSdkKeyInsideTheStoragePath(): void
     {
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
         $refreshLock = $store->refreshLockAcquiredWithin(0);
@@ -130,8 +137,7 @@ final class LocalStoreTest extends TestCase
         $refreshLock->replaceStoredPayload(new StoredPayload(['configs' => []], 1, 'session-1'));
 
         self::assertFileExists(
-            $this->storagePath
-            . '/add45d3fbae45285dcd74320ecebb931a054c563edc414cd120865f8ff4e09f8/payload.json',
+            $this->storagePath . '/' . self::FOLDER_NAME_OF_SERVER_SDK_KEY . '/payload.json',
         );
     }
 
@@ -706,7 +712,7 @@ final class LocalStoreTest extends TestCase
         $refreshLock->release();
 
         self::assertSame(
-            ['lock', 'polling-pause-61ca39bfb8a01128056fc5facbd3a3897271040f1ea1f94f615efde638de74ab.json'],
+            ['lock', self::POLLING_PAUSE_FILE_NAME_OF_THE_POLLED_URL],
             TemporaryFolder::entriesOf(dirname($this->pollingPauseFilePath())),
         );
     }
@@ -919,14 +925,14 @@ final class LocalStoreTest extends TestCase
     private function pollingPauseFilePath(): string
     {
         return $this->storagePath
-            . DIRECTORY_SEPARATOR . 'add45d3fbae45285dcd74320ecebb931a054c563edc414cd120865f8ff4e09f8'
-            . DIRECTORY_SEPARATOR . 'polling-pause-61ca39bfb8a01128056fc5facbd3a3897271040f1ea1f94f615efde638de74ab.json';
+            . DIRECTORY_SEPARATOR . self::FOLDER_NAME_OF_SERVER_SDK_KEY
+            . DIRECTORY_SEPARATOR . self::POLLING_PAUSE_FILE_NAME_OF_THE_POLLED_URL;
     }
 
     private function payloadFilePath(): string
     {
         return $this->storagePath
-            . DIRECTORY_SEPARATOR . 'add45d3fbae45285dcd74320ecebb931a054c563edc414cd120865f8ff4e09f8'
+            . DIRECTORY_SEPARATOR . self::FOLDER_NAME_OF_SERVER_SDK_KEY
             . DIRECTORY_SEPARATOR . 'payload.json';
     }
 }

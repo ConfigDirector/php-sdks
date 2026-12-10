@@ -31,6 +31,9 @@ final class PollingTransportTest extends TestCase
 {
     private const int NOVEMBER_12_2026_AT_NOON = 1_794_484_800_000;
 
+    private const string FOLDER_NAME_OF_SERVER_SDK_KEY
+        = '99e826be50488bb9003379140b4378b7493a1f849da2b2422a755a7e89616fe08a37ed842c39f38a236e15eefba041de';
+
     private string $storagePath;
 
     private RecordingLogger $logger;
@@ -1787,7 +1790,7 @@ final class PollingTransportTest extends TestCase
     private function pollingPauseFileOf(ScriptedSdkServer $server): string
     {
         return $this->storeFolder()
-            . DIRECTORY_SEPARATOR . 'polling-pause-' . hash('sha256', $server->url . '/server/polling/v1') . '.json';
+            . DIRECTORY_SEPARATOR . 'polling-pause-' . hash('sha384', $server->url . '/server/polling/v1') . '.json';
     }
 
     private function pollingPauseOf(ScriptedSdkServer $server): ?PollingPause
@@ -1809,7 +1812,7 @@ final class PollingTransportTest extends TestCase
         $this->storeOpenedAgain();
 
         return $this->storagePath
-            . DIRECTORY_SEPARATOR . 'add45d3fbae45285dcd74320ecebb931a054c563edc414cd120865f8ff4e09f8';
+            . DIRECTORY_SEPARATOR . self::FOLDER_NAME_OF_SERVER_SDK_KEY;
     }
 
     private function storeOpenedAgain(): LocalStore

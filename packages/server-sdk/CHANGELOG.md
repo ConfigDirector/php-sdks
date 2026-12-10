@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The SDK now computes the IDs it reports to ConfigDirector for in-code default values with SHA-384
+  instead of SHA-256. ConfigDirector resolves IDs reported under either algorithm, so nothing changes
+  in what you call or in the values served.
+- The local store folder is now named after the SHA-384 digest of the server SDK key, where it was
+  the SHA-256 digest. A local store that an earlier version made is neither read nor removed, so on
+  each host the first request after the upgrade finds an empty local store: it asks ConfigDirector
+  during `initialize()` and waits for the answer, up to `connection.timeout`, as on a new host, and
+  a host that ConfigDirector refused asks it once more instead of waiting out the pause. A streaming
+  process that still runs the earlier version keeps writing to the former folder and sending the
+  telemetry kept there, so until it is restarted on the new version, requests ask ConfigDirector
+  themselves once per polling interval. Telemetry still in the former folder when no process of the
+  earlier version runs any more is not reported, and the former folder can then be deleted.
+
 ## [0.1.1] - 2026-11-16
 
 ### Changed

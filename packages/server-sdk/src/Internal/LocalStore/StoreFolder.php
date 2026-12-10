@@ -21,7 +21,7 @@ final readonly class StoreFolder
 
     public static function openedFor(#[\SensitiveParameter] string $serverSdkKey, ?string $storagePath): self
     {
-        $folderNameOfTheKey = hash('sha256', $serverSdkKey);
+        $folderNameOfTheKey = hash('sha384', $serverSdkKey);
 
         return SilencedWarnings::during(static function () use ($storagePath, $folderNameOfTheKey): self {
             if (PHP_OS_FAMILY === 'Windows') {

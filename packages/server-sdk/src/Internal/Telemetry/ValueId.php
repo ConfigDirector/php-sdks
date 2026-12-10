@@ -18,7 +18,7 @@ final class ValueId
     {
         $numberAsBytes = array_map(
             ord(...),
-            str_split(substr(hash('sha256', $valueText, true), 0, self::DIGEST_BYTES)),
+            str_split(substr(hash('sha384', $valueText, true), 0, self::DIGEST_BYTES)),
         );
         $base62Text = '';
         while ($numberAsBytes !== []) {

@@ -69,7 +69,7 @@ final class StreamingCommandTest extends TestCase
         $this->waitUntilTheLocalStoreOfTheKeyHoldsAPayload('server-sdk-key');
 
         self::assertStringContainsString(
-            $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', 'server-sdk-key'),
+            $this->storagePath . DIRECTORY_SEPARATOR . hash('sha384', 'server-sdk-key'),
             (string) file_get_contents($this->fileOfStandardError),
         );
     }
@@ -86,7 +86,7 @@ final class StreamingCommandTest extends TestCase
         $this->waitUntilTheLocalStoreOfTheKeyHoldsAPayload('server-sdk-key');
 
         self::assertStringContainsString(
-            $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', 'server-sdk-key'),
+            $this->storagePath . DIRECTORY_SEPARATOR . hash('sha384', 'server-sdk-key'),
             (string) file_get_contents($this->fileOfStandardError),
         );
         self::assertFileDoesNotExist($errorLogOfPhp);
@@ -233,7 +233,7 @@ final class StreamingCommandTest extends TestCase
     {
         $payloadFile = implode(
             DIRECTORY_SEPARATOR,
-            [$this->storagePath, hash('sha256', $serverSdkKey), 'payload.json'],
+            [$this->storagePath, hash('sha384', $serverSdkKey), 'payload.json'],
         );
         $deadline = hrtime(true) + 5_000_000_000;
         while (!is_file($payloadFile)) {

@@ -627,7 +627,7 @@ final class ClientTelemetryOverTimeTest extends TestCase
 
     private function localStoreFolder(): string
     {
-        return $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', 'server-sdk-key');
+        return $this->storagePath . DIRECTORY_SEPARATOR . hash('sha384', 'server-sdk-key');
     }
 
     /**

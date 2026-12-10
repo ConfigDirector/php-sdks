@@ -257,19 +257,24 @@ final class StreamCommandTest extends TestCase
 
     private function localStoreFolder(): string
     {
-        return $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', self::SERVER_SDK_KEY);
+        return dirname($this->payloadFileOfTheLocalStore() ?? self::fail('The local store holds no payload.'));
     }
 
     private function waitUntilTheLocalStoreHoldsAPayload(): void
     {
-        $payloadFile = $this->localStoreFolder() . DIRECTORY_SEPARATOR . 'payload.json';
         $deadline = hrtime(true) + 5_000_000_000;
-        while (!is_file($payloadFile)) {
+        while ($this->payloadFileOfTheLocalStore() === null) {
             if (hrtime(true) > $deadline) {
                 self::fail('The local store held no payload within five seconds.');
             }
             usleep(5_000);
-            clearstatcache(true, $payloadFile);
         }
+    }
+
+    private function payloadFileOfTheLocalStore(): ?string
+    {
+        $payloadFiles = glob($this->storagePath . DIRECTORY_SEPARATOR . '*' . DIRECTORY_SEPARATOR . 'payload.json');
+
+        return $payloadFiles === false ? null : $payloadFiles[0] ?? null;
     }
 }

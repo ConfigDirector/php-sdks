@@ -19,6 +19,9 @@ final class LocalStoreProcessesTest extends TestCase
 
     private const int SIGNAL_OF_A_WRITE_PAST_THE_FILE_SIZE_LIMIT = 25;
 
+    private const string FOLDER_NAME_OF_SERVER_SDK_KEY
+        = '99e826be50488bb9003379140b4378b7493a1f849da2b2422a755a7e89616fe08a37ed842c39f38a236e15eefba041de';
+
     private string $storagePath;
 
     #[\Override]
@@ -201,7 +204,7 @@ final class LocalStoreProcessesTest extends TestCase
         self::assertSame(
             ['lock', 'payload.json'],
             TemporaryFolder::entriesOf(
-                $this->storagePath . '/add45d3fbae45285dcd74320ecebb931a054c563edc414cd120865f8ff4e09f8',
+                $this->storagePath . '/' . self::FOLDER_NAME_OF_SERVER_SDK_KEY,
             ),
         );
     }

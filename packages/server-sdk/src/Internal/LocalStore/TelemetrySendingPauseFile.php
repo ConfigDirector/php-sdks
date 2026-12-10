@@ -14,7 +14,7 @@ final readonly class TelemetrySendingPauseFile
 
     public function __construct(string $storeFolder, string $telemetryUrl)
     {
-        $this->file = new StoreFile($storeFolder, 'telemetry-pause-' . hash('sha256', $telemetryUrl) . '.json');
+        $this->file = new StoreFile($storeFolder, 'telemetry-pause-' . hash('sha384', $telemetryUrl) . '.json');
         $this->path = $this->file->path;
     }
 

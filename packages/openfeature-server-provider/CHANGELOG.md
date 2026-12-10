@@ -7,6 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The provider now computes the IDs it reports to ConfigDirector for in-code default values with
+  SHA-384 instead of SHA-256. ConfigDirector resolves IDs reported under either algorithm, so nothing
+  changes in what you call or in the values served. The change is in `configdirector/server-sdk`,
+  which this release will require.
+- That server SDK release also names its local store folder after the SHA-384 digest of the server
+  SDK key and does not read the folder an earlier version made, so on each host the first request
+  after the upgrade waits for ConfigDirector's answer when it creates the provider, up to
+  `connection.timeout`, as on a new host. Its CHANGELOG describes what happens to the former folder.
+
 ## [0.1.0] - 2026-11-15
 
 ### Added

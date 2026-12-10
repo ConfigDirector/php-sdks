@@ -412,7 +412,7 @@ final class ClientTelemetryTest extends TestCase
                     'event' => [
                         'key' => 'theme',
                         'type' => 'json',
-                        'defaultValue' => ['valueId' => '2FDZjG6cBOniOLmr9qRPI1'],
+                        'defaultValue' => ['valueId' => '71hfEaPR6qMO7pIEI7HOLp'],
                         'requestedType' => 'array',
                         'evaluatedValue' => ['valueId' => 'value-theme-blue'],
                         'evaluatedValueId' => 'value-theme-blue',
@@ -436,8 +436,8 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '2HjPjshTMXoGkJcyBdeFKn'], $evaluation['event']['defaultValue']);
-        self::assertSame(['valueId' => '2HjPjshTMXoGkJcyBdeFKn'], $evaluation['event']['evaluatedValue']);
+        self::assertSame(['valueId' => '7RM38HFBDDg0k4Ftjn2pUp'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '7RM38HFBDDg0k4Ftjn2pUp'], $evaluation['event']['evaluatedValue']);
         self::assertSame('array', $evaluation['event']['requestedType']);
     }
 
@@ -482,8 +482,8 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '0pH2EX5cHZm26Eu000vyBv'], $evaluation['event']['defaultValue']);
-        self::assertSame(['valueId' => '0pH2EX5cHZm26Eu000vyBv'], $evaluation['event']['evaluatedValue']);
+        self::assertSame(['valueId' => '4qBYlOkVzYs4hAdnxcpwoJ'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '4qBYlOkVzYs4hAdnxcpwoJ'], $evaluation['event']['evaluatedValue']);
     }
 
     public function testALongStringServedByConfigDirectorIsReportedByTheValueIdItCameWith(): void
@@ -1536,7 +1536,7 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '0DNWcqYZCP0V1fCd5DKy69'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '6WgNbpxBk4IFW1nWDd36Mf'], $evaluation['event']['defaultValue']);
         self::assertSame(['valueId' => 'value-theme-blue'], $evaluation['event']['evaluatedValue']);
         self::assertSame('string', $evaluation['event']['requestedType']);
     }
@@ -1592,7 +1592,7 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '5UZ8oePEJ8nwj0rzUKAEQx'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '0umYCq0u2xyu4N57SsBrAR'], $evaluation['event']['defaultValue']);
     }
 
     public function testNestedArraysNullsAndTextInsideAnArrayInCodeDefaultValueAreWrittenAsCompactJsonForItsValueId(): void
@@ -1609,7 +1609,7 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '7FH1KDvBg8m4dacuIFccFa'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '0xZXm0BCprxhBFfrr3IXHK'], $evaluation['event']['defaultValue']);
     }
 
     public function testAListInCodeDefaultValueIsWrittenAsAJsonArrayForItsValueId(): void
@@ -1623,7 +1623,7 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '3zpiznvvwmIURTOOomhkQ4'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '5piPYyL9eymfwTTUL2qztz'], $evaluation['event']['defaultValue']);
     }
 
     public function testFloatsThatAreNotFiniteInsideAnArrayInCodeDefaultValueAreWrittenAsNullForItsValueId(): void
@@ -1637,7 +1637,7 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '4ie6l8JKVqHiqFLq2vcHkh'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '6wiDog8y2NfySIk7YqeuNW'], $evaluation['event']['defaultValue']);
     }
 
     public function testAStringOfFiveHundredCharactersAndALineBreakIsReportedByItsValueId(): void
@@ -1651,7 +1651,7 @@ final class ClientTelemetryTest extends TestCase
 
         [$evaluation] = $this->evaluationsOfTheOnlyReport();
         self::assertIsArray($evaluation['event']);
-        self::assertSame(['valueId' => '05VR5L61GBE5pctML1Fnjf'], $evaluation['event']['defaultValue']);
+        self::assertSame(['valueId' => '6xje4V3bfYLZMK2Cu6xJ9R'], $evaluation['event']['defaultValue']);
     }
 
     public function testEntriesOfTheStoredTelemetryThatAreNumbersAreLeftOutOfTheReport(): void
@@ -1787,7 +1787,7 @@ final class ClientTelemetryTest extends TestCase
         $client->getValue('unknown-flag', false);
         $client->dispose();
         $fileOfTheSendingPause = $this->localStoreFolder() . DIRECTORY_SEPARATOR . 'telemetry-pause-'
-            . hash('sha256', $this->server?->url . '/server/telemetry/v1') . '.json';
+            . hash('sha384', $this->server?->url . '/server/telemetry/v1') . '.json';
         mkdir($fileOfTheSendingPause);
 
         $this->endARequestAfterTheFlushInterval();
@@ -1866,7 +1866,7 @@ final class ClientTelemetryTest extends TestCase
 
     private function localStoreFolder(): string
     {
-        return $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', 'server-sdk-key');
+        return $this->storagePath . DIRECTORY_SEPARATOR . hash('sha384', 'server-sdk-key');
     }
 
     /**

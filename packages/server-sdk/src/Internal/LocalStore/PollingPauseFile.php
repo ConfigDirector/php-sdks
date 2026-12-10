@@ -14,7 +14,7 @@ final readonly class PollingPauseFile
 
     public function __construct(string $storeFolder, string $polledUrl)
     {
-        $this->file = new StoreFile($storeFolder, 'polling-pause-' . hash('sha256', $polledUrl) . '.json');
+        $this->file = new StoreFile($storeFolder, 'polling-pause-' . hash('sha384', $polledUrl) . '.json');
         $this->path = $this->file->path;
     }
 

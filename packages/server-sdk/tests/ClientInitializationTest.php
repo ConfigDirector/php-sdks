@@ -41,6 +41,18 @@ final class ClientInitializationTest extends TestCase
         'kind' => 'full',
     ];
 
+    private const array PAYLOAD_OF_ONE_CONFIG_SERVING_50 = [
+        'configs' => [
+            'page-size' => [
+                'id' => '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+                'key' => 'page-size',
+                'type' => 'integer',
+                'target' => ['rules' => [], 'defaultValue' => '50', 'defaultValueId' => 'value-50'],
+            ],
+        ],
+        'kind' => 'full',
+    ];
+
     private string $storagePath;
 
     /** @var list<ScriptedSdkServer> */
@@ -149,6 +161,31 @@ final class ClientInitializationTest extends TestCase
 
         self::assertCount(1, $server->requestsReceived());
         self::assertSame(25, $secondClient->getValue('page-size', 10));
+    }
+
+    public function testALocalStoreThatAnEarlierVersionNamedByTheSha256DigestOfTheKeyIsNeitherReadNorRemoved(): void
+    {
+        $folderOfAnEarlierVersion = $this->storagePath . DIRECTORY_SEPARATOR . hash('sha256', 'server-sdk-key');
+        mkdir($folderOfAnEarlierVersion, 0o700);
+        $payloadFileOfAnEarlierVersion = $folderOfAnEarlierVersion . DIRECTORY_SEPARATOR . 'payload.json';
+        $storedPayloadOfAnEarlierVersion = json_encode(
+            [
+                'confirmedFreshAt' => (int) floor(microtime(true) * 1_000),
+                'sessionId' => 'session-of-an-earlier-version',
+                'payload' => self::PAYLOAD_OF_ONE_CONFIG_SERVING_50,
+            ],
+            JSON_THROW_ON_ERROR,
+        );
+        file_put_contents($payloadFileOfAnEarlierVersion, $storedPayloadOfAnEarlierVersion);
+        $server = $this->serverAnswering([['status' => 200, 'body' => self::PAYLOAD_OF_ONE_CONFIG]]);
+        $client = $this->clientPolling($server, new RecordingLogger());
+
+        $client->initialize();
+
+        self::assertCount(1, $server->requestsReceived());
+        self::assertSame(25, $client->getValue('page-size', 10));
+        self::assertSame(['payload.json'], TemporaryFolder::entriesOf($folderOfAnEarlierVersion));
+        self::assertSame($storedPayloadOfAnEarlierVersion, file_get_contents($payloadFileOfAnEarlierVersion));
     }
 
     public function testAClientWhosePollIsRefusedIsNotReadyAndReturnsInCodeDefaultValues(): void
