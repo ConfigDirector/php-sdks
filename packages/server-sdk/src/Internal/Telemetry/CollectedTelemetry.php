@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Telemetry;
 
+use ConfigDirector\Internal\Identity\ServerSdkKey;
 use ConfigDirector\Internal\LocalStore\StoredNumber;
 
 final class CollectedTelemetry
@@ -188,11 +189,8 @@ final class CollectedTelemetry
         );
     }
 
-    public function reportJson(
-        #[\SensitiveParameter]
-        string $serverSdkKey,
-        int $reportedAtEpochMilliseconds,
-    ): string {
+    public function boundedReport(ServerSdkKey $serverSdkKey, int $reportedAtEpochMilliseconds): BoundedTelemetryReport
+    {
         $startTime = ReportedTime::of($this->collectingSinceEpochMilliseconds);
         $endTime = ReportedTime::of($reportedAtEpochMilliseconds);
         $aggregatedEntryJson = static fn(int $count, string $eventJson): string => sprintf(
@@ -203,39 +201,56 @@ final class CollectedTelemetry
             $eventJson,
         );
 
-        $evaluatedConfig = [];
+        $evaluationEntryJsons = [];
         foreach ($this->evaluationCountsByEventJson->entriesByKey() as $eventJson => $count) {
-            $evaluatedConfig[] = $aggregatedEntryJson($count, $eventJson);
+            $evaluationEntryJsons[] = $aggregatedEntryJson($count, $eventJson);
         }
-        $invalidContext = [];
+        $invalidContextEntryJsons = [];
         foreach ($this->invalidContextSubmissions->countsByKindSample() as $kindSample => $count) {
-            $invalidContext[] = $aggregatedEntryJson($count, json_encode(
+            $invalidContextEntryJsons[] = $aggregatedEntryJson($count, json_encode(
                 ['reason' => 'invalid-context-kind', 'kindSample' => (string) $kindSample],
                 self::JSON_FLAGS,
             ));
         }
         if ($this->invalidContextSubmissions->countBeyondTheSampleLimit() > 0) {
-            $invalidContext[] = $aggregatedEntryJson(
+            $invalidContextEntryJsons[] = $aggregatedEntryJson(
                 $this->invalidContextSubmissions->countBeyondTheSampleLimit(),
                 '{"reason":"invalid-context-kind"}',
             );
         }
         foreach ($this->invalidContextSubmissions->countsBySizeLimitReason() as $reason => $count) {
-            $invalidContext[] = $aggregatedEntryJson($count, json_encode(['reason' => $reason], self::JSON_FLAGS));
+            $invalidContextEntryJsons[] = $aggregatedEntryJson(
+                $count,
+                json_encode(['reason' => $reason], self::JSON_FLAGS),
+            );
         }
+        $metaContextJson = json_encode($this->metaContext, self::JSON_FLAGS);
+        $trackedEventEntryJsons = $this->trackedEventQueue->entryJsons();
 
-        return sprintf(
-            '{"serverSdkKey":%s,"metaContext":%s,"discreteEvents":{"capturedContexts":[%s],"trackedEvents":[%s]},'
-            . '"aggregatedEvents":{"evaluatedConfig":[%s],"invalidContext":[%s]},'
-            . '"droppedEvents":{"evaluatedConfig":%d,"capturedContexts":%d}}',
-            json_encode($serverSdkKey, self::JSON_FLAGS),
-            json_encode($this->metaContext, self::JSON_FLAGS),
-            implode(',', $this->capturedContextJsonsByKindAndIdentifier->entriesByKey()),
-            implode(',', $this->trackedEventQueue->entryJsons()),
-            implode(',', $evaluatedConfig),
-            implode(',', $invalidContext),
-            $this->droppedEvaluations,
-            $this->droppedCapturedContexts,
+        return TelemetryReportSizeLimit::boundedReportOf(
+            bodyHolding: static fn(
+                array $evaluationEntryJsons,
+                array $capturedContextJsons,
+                int $droppedEvaluations,
+                int $droppedCapturedContexts,
+            ): string => sprintf(
+                '{"serverSdkKey":%s,"metaContext":%s,"discreteEvents":{"capturedContexts":[%s],"trackedEvents":[%s]},'
+                . '"aggregatedEvents":{"evaluatedConfig":[%s],"invalidContext":[%s]},'
+                . '"droppedEvents":{"evaluatedConfig":%d,"capturedContexts":%d}}',
+                json_encode($serverSdkKey->text(), self::JSON_FLAGS),
+                $metaContextJson,
+                implode(',', $capturedContextJsons),
+                implode(',', $trackedEventEntryJsons),
+                implode(',', $evaluationEntryJsons),
+                implode(',', $invalidContextEntryJsons),
+                $droppedEvaluations,
+                $droppedCapturedContexts,
+            ),
+            evaluationEntryJsons: $evaluationEntryJsons,
+            evaluationsOfEachEntry: array_values($this->evaluationCountsByEventJson->entriesByKey()),
+            capturedContextJsons: array_values($this->capturedContextJsonsByKindAndIdentifier->entriesByKey()),
+            evaluationsAlreadyDropped: $this->droppedEvaluations,
+            capturedContextsAlreadyDropped: $this->droppedCapturedContexts,
         );
     }
 

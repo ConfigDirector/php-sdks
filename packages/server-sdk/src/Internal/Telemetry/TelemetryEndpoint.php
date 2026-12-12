@@ -31,19 +31,19 @@ final readonly class TelemetryEndpoint
         $this->serverSdkKey = new ServerSdkKey($serverSdkKey);
     }
 
+    public function boundedReportOf(
+        CollectedTelemetry $telemetry,
+        int $reportedAtEpochMilliseconds,
+    ): BoundedTelemetryReport {
+        return $telemetry->boundedReport($this->serverSdkKey, $reportedAtEpochMilliseconds);
+    }
+
     /**
      * @param int<1, max> $timeLimitMilliseconds
      */
-    public function answerToAReportOf(
-        CollectedTelemetry $telemetry,
-        int $reportedAtEpochMilliseconds,
-        int $timeLimitMilliseconds,
-    ): ReportAnswer {
-        $request = JsonPostRequest::to(
-            $this->url,
-            $telemetry->reportJson($this->serverSdkKey->text(), $reportedAtEpochMilliseconds),
-            $this->sdkIdentity,
-        );
+    public function answerTo(BoundedTelemetryReport $boundedReport, int $timeLimitMilliseconds): ReportAnswer
+    {
+        $request = JsonPostRequest::to($this->url, $boundedReport->body(), $this->sdkIdentity);
         curl_setopt_array($request, [
             CURLOPT_TIMEOUT_MS => $timeLimitMilliseconds,
             CURLOPT_CONNECTTIMEOUT_MS => $timeLimitMilliseconds,

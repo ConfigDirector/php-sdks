@@ -25,6 +25,8 @@ use Psr\Log\LogLevel;
  */
 final class ClientTelemetryTest extends TestCase
 {
+    private const int MEMORY_TO_DECODE_A_REPORT_AT_THE_SIZE_LIMIT_BYTES = 256 * 1_048_576;
+
     private string $storagePath;
 
     private RecordingLogger $logger;
@@ -33,17 +35,21 @@ final class ClientTelemetryTest extends TestCase
 
     private int $umaskBeforeTheTest;
 
+    private string $memoryLimitBeforeTheTest;
+
     #[\Override]
     protected function setUp(): void
     {
         $this->storagePath = TemporaryFolder::create();
         $this->logger = new RecordingLogger();
         $this->umaskBeforeTheTest = umask();
+        $this->memoryLimitBeforeTheTest = (string) ini_get('memory_limit');
     }
 
     #[\Override]
     protected function tearDown(): void
     {
+        $this->releaseCachedMemoryAndRestoreTheMemoryLimitBeforeTheTest();
         umask($this->umaskBeforeTheTest);
         $this->server?->stop();
         TemporaryFolder::remove($this->storagePath);
@@ -1109,6 +1115,50 @@ final class ClientTelemetryTest extends TestCase
         );
     }
 
+    public function testAReportThatWouldBeOverTheTelemetryReportSizeLimitKeepsItsTrackedEventsAndOldestEvaluationsAndCountsTheRestAsDroppedWithOneWarning(): void
+    {
+        $this->startSdkServerServing([]);
+        $clientThatTracksAndReadsForAContext = $this->initializedClient(eventQueueLimit: 100_000);
+        $clientThatTracksAndReadsForAContext->track('checkout-completed');
+        $clientThatTracksAndReadsForAContext->getValue('unknown-flag', false, new Context(id: 'user-42'));
+        $clientThatTracksAndReadsForAContext->dispose();
+        foreach (range(0, 40) as $clientNumber) {
+            $client = $this->initializedClient(eventQueueLimit: 100_000);
+            foreach (range(1, 1_000) as $readNumber) {
+                $client->getValue('plan', (string) ($clientNumber * 1_000 + $readNumber));
+            }
+            $client->dispose();
+        }
+        ini_set('memory_limit', (string) (memory_get_usage() + self::MEMORY_TO_DECODE_A_REPORT_AT_THE_SIZE_LIMIT_BYTES));
+
+        $this->endARequestAfterTheFlushInterval(eventQueueLimit: 100_000);
+
+        $reports = $this->telemetryRequestsReceived();
+        self::assertCount(1, $reports);
+        self::assertLessThanOrEqual(10_485_760, (int) $reports[0]['headers']['content-length']);
+        self::assertGreaterThan(10_485_000, (int) $reports[0]['headers']['content-length']);
+        $body = $reports[0]['body'];
+        self::assertIsArray($body);
+        self::assertIsArray($body['discreteEvents']);
+        $eventsSent = array_column(self::evaluationsReportedIn($body), 'event');
+        $evaluationsLeftOut = 41_001 - count($eventsSent);
+        self::assertSame(
+            ['user-42', ['value' => (string) (count($eventsSent) - 1)]],
+            [
+                array_column($eventsSent, 'contextId')[0] ?? null,
+                array_column($eventsSent, 'defaultValue')[count($eventsSent) - 1] ?? null,
+            ],
+        );
+        self::assertIsArray($body['discreteEvents']['trackedEvents']);
+        self::assertSame(['checkout-completed'], array_column($body['discreteEvents']['trackedEvents'], 'name'));
+        self::assertSame([], $body['discreteEvents']['capturedContexts']);
+        self::assertSame(['evaluatedConfig' => $evaluationsLeftOut, 'capturedContexts' => 1], $body['droppedEvents']);
+        self::assertSame(
+            [['evaluations' => $evaluationsLeftOut, 'capturedContexts' => 1]],
+            $this->logger->contextsLoggedAt(LogLevel::WARNING),
+        );
+    }
+
     public function testAnAcceptedReportLogsNoWarning(): void
     {
         $this->startSdkServerServing([]);
@@ -2063,6 +2113,12 @@ final class ClientTelemetryTest extends TestCase
         self::letTheStoredTelemetryAgePastOneMillisecond();
 
         $client->dispose();
+    }
+
+    private function releaseCachedMemoryAndRestoreTheMemoryLimitBeforeTheTest(): void
+    {
+        gc_mem_caches();
+        ini_set('memory_limit', $this->memoryLimitBeforeTheTest);
     }
 
     private static function letTheStoredTelemetryAgePastOneMillisecond(): void

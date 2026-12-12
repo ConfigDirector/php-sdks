@@ -17,6 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   SDK key and does not read the folder an earlier version made, so on each host the first request
   after the upgrade waits for ConfigDirector's answer when it creates the provider, up to
   `connection.timeout`, as on a new host. Its CHANGELOG describes what happens to the former folder.
+- That server SDK release also sends a telemetry report of at most 10,485,760 bytes, the most
+  ConfigDirector accepts, so a report is no longer refused whole for its size. A report fills up with
+  the tracked events first, then the evaluations, then the captured contexts, and what does not fit
+  is dropped and counted in the report's dropped counts, with one warning per report that drops
+  entries this way. A report under the limit is sent exactly as before.
 - That server SDK release also no longer keeps or sends a captured context whose identifier or name
   has more than 256 characters or whose traits are more than 64 KB of JSON. The config is still
   evaluated with the context, and the report counts an invalid context submission with the reason,

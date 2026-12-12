@@ -55,8 +55,10 @@ final readonly class EventReporter
         $timeLimitEndsAtMonotonicMilliseconds = $this->clock->monotonicMilliseconds()
             + self::TIME_LIMIT_OF_THE_REPORTS_OF_ONE_SEND_MILLISECONDS;
         while ($reportsNotYetAnswered !== []) {
+            $boundedReport = $this->endpoint->boundedReportOf($reportsNotYetAnswered[0], $now);
+            $this->logTheEntriesLeftOutOf($boundedReport);
             $millisecondsLeft = $timeLimitEndsAtMonotonicMilliseconds - $this->clock->monotonicMilliseconds();
-            $answer = $this->endpoint->answerToAReportOf($reportsNotYetAnswered[0], $now, max(1, $millisecondsLeft));
+            $answer = $this->endpoint->answerTo($boundedReport, max(1, $millisecondsLeft));
             $reportsNotYetAnswered = match ($answer->kind) {
                 ReportAnswerKind::Accepted => $this->reportsLeftAfterTheFirstWasAccepted($reportsNotYetAnswered),
                 ReportAnswerKind::Refused => $this->reportsLeftAfterDiscardingTheFirstRefusedBy(
@@ -75,6 +77,22 @@ final readonly class EventReporter
                 ),
             };
         }
+    }
+
+    private function logTheEntriesLeftOutOf(BoundedTelemetryReport $boundedReport): void
+    {
+        match ($boundedReport->outcome) {
+            BoundedTelemetryReportOutcome::Whole => null,
+            BoundedTelemetryReportOutcome::EntriesLeftOut => $this->logger->warning(
+                '[EventReporter] The telemetry report reached the telemetry report size limit of '
+                . TelemetryReportSizeLimit::LIMIT_BYTES . ' bytes. {evaluations} evaluations and {capturedContexts} '
+                . 'captured contexts were not reported.',
+                [
+                    'evaluations' => $boundedReport->evaluationsLeftOut,
+                    'capturedContexts' => $boundedReport->capturedContextsLeftOut,
+                ],
+            ),
+        };
     }
 
     /**

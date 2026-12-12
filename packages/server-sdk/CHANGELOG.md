@@ -21,6 +21,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   telemetry kept there, so until it is restarted on the new version, requests ask ConfigDirector
   themselves once per polling interval. Telemetry still in the former folder when no process of the
   earlier version runs any more is not reported, and the former folder can then be deleted.
+- A telemetry report is now at most 10,485,760 bytes, the most ConfigDirector accepts, so a report is
+  no longer refused whole for its size. A report fills up with the tracked events first, then the
+  evaluations, then the captured contexts, and what does not fit is dropped and counted in the
+  report's dropped counts; the request or streaming process that sends the report logs one warning
+  per report that drops entries this way, naming how many evaluations and captured contexts were
+  left out. A report under the limit is sent exactly as before. Until now, a host with a raised
+  `eventQueueLimit` that stored tens of thousands of different evaluations between two reports could
+  build a report over that size from its 8 MiB of telemetry, and ConfigDirector refused it whole.
 - The SDK no longer keeps or sends a captured context whose identifier or name has more than 256
   characters or whose traits are more than 64 KB of JSON. The config is still evaluated with the
   context, and the report counts an invalid context submission with the reason
