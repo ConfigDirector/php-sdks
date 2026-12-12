@@ -14,6 +14,12 @@ final readonly class ReportedContext
         | JSON_INVALID_UTF8_SUBSTITUTE
         | JSON_PARTIAL_OUTPUT_ON_ERROR;
 
+    private const int IDENTIFIER_MAXIMUM_CHARACTERS = 256;
+
+    private const int NAME_MAXIMUM_CHARACTERS = 256;
+
+    private const int TRAITS_MAXIMUM_JSON_BYTES = 65_536;
+
     private function __construct(
         public string $kind,
         public string $identifier,
@@ -48,5 +54,47 @@ final readonly class ReportedContext
         $json = json_encode($capturedContext, self::JSON_FLAGS);
 
         return $json === false ? null : $json;
+    }
+
+    public function firstSizeLimitPassed(): ?ContextSizeLimitReason
+    {
+        return match (true) {
+            self::hasMoreCharactersThan(self::IDENTIFIER_MAXIMUM_CHARACTERS, $this->identifier)
+                => ContextSizeLimitReason::IdentifierTooLong,
+            $this->context->name !== null
+                && self::hasMoreCharactersThan(self::NAME_MAXIMUM_CHARACTERS, $this->context->name)
+                => ContextSizeLimitReason::NameTooLong,
+            self::hasMoreJsonBytesThan(self::TRAITS_MAXIMUM_JSON_BYTES, $this->context->traits)
+                => ContextSizeLimitReason::TraitsTooLarge,
+            default => null,
+        };
+    }
+
+    private static function hasMoreCharactersThan(int $maximumCharacters, string $text): bool
+    {
+        $atMostTheMaximumCharacters = '/^.{0,' . $maximumCharacters . '}\z/su';
+
+        return match (preg_match($atMostTheMaximumCharacters, $text)) {
+            1 => false,
+            0 => true,
+            false => preg_match($atMostTheMaximumCharacters, self::textAsReported($text)) !== 1,
+        };
+    }
+
+    private static function textAsReported(string $text): string
+    {
+        $reportedText = json_decode((string) json_encode($text, self::JSON_FLAGS));
+
+        return is_string($reportedText) ? $reportedText : '';
+    }
+
+    /**
+     * @param array<string, mixed> $traits
+     */
+    private static function hasMoreJsonBytesThan(int $maximumBytes, array $traits): bool
+    {
+        $json = json_encode($traits, self::JSON_FLAGS);
+
+        return $json !== false && strlen($json) > $maximumBytes;
     }
 }

@@ -21,6 +21,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   telemetry kept there, so until it is restarted on the new version, requests ask ConfigDirector
   themselves once per polling interval. Telemetry still in the former folder when no process of the
   earlier version runs any more is not reported, and the former folder can then be deleted.
+- The SDK no longer keeps or sends a captured context whose identifier or name has more than 256
+  characters or whose traits are more than 64 KB of JSON. The config is still evaluated with the
+  context, and the report counts an invalid context submission with the reason
+  (`identifier-too-long`, `name-too-long` or `traits-too-large`), as ConfigDirector counted it on
+  arrival until now. Such a context no longer takes room in the local store's 8 MiB of telemetry.
 
 ## [0.1.1] - 2026-11-16
 

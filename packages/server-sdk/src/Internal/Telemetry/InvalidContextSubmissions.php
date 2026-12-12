@@ -13,6 +13,9 @@ final class InvalidContextSubmissions
 
     private int $countBeyondTheSampleLimit = 0;
 
+    /** @var array<string, int> */
+    private array $countsBySizeLimitReason = [];
+
     public function countSubmissions(?string $kindSample, int $count): InvalidContextKindRecording
     {
         if ($kindSample !== null && isset($this->countsByKindSample[$kindSample])) {
@@ -34,6 +37,11 @@ final class InvalidContextSubmissions
             : InvalidContextKindRecording::BeyondSampleLimit;
     }
 
+    public function countSubmissionsOverASizeLimit(ContextSizeLimitReason $reason, int $count): void
+    {
+        $this->countsBySizeLimitReason[$reason->value] = ($this->countsBySizeLimitReason[$reason->value] ?? 0) + $count;
+    }
+
     /**
      * @return array<string, int>
      */
@@ -45,5 +53,13 @@ final class InvalidContextSubmissions
     public function countBeyondTheSampleLimit(): int
     {
         return $this->countBeyondTheSampleLimit;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    public function countsBySizeLimitReason(): array
+    {
+        return $this->countsBySizeLimitReason;
     }
 }

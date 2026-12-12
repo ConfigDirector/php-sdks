@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   SDK key and does not read the folder an earlier version made, so on each host the first request
   after the upgrade waits for ConfigDirector's answer when it creates the provider, up to
   `connection.timeout`, as on a new host. Its CHANGELOG describes what happens to the former folder.
+- That server SDK release also no longer keeps or sends a captured context whose identifier or name
+  has more than 256 characters or whose traits are more than 64 KB of JSON. The config is still
+  evaluated with the context, and the report counts an invalid context submission with the reason,
+  as ConfigDirector counted it on arrival until now.
 
 ## [0.1.0] - 2026-11-15
 

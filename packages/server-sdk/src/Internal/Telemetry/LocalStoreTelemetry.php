@@ -48,7 +48,8 @@ final class LocalStoreTelemetry implements ClientTelemetry
 
         $reportedContext = ReportedContext::of($evaluation->context);
         try {
-            $capturedContextJson = $reportedContext?->capturedContextJson();
+            $passedSizeLimit = $reportedContext?->firstSizeLimitPassed();
+            $capturedContextJson = $passedSizeLimit === null ? $reportedContext?->capturedContextJson() : null;
             $eventJson = ReportedEvaluation::eventJson(
                 $evaluation,
                 $inCodeDefaultValue,
@@ -65,6 +66,9 @@ final class LocalStoreTelemetry implements ClientTelemetry
             return;
         }
 
+        if ($passedSizeLimit !== null) {
+            $this->telemetryOfThisClient->countContextsOverASizeLimit($passedSizeLimit, 1);
+        }
         if ($reportedContext !== null && $capturedContextJson !== null) {
             $this->telemetryOfThisClient->captureContext($reportedContext->kindAndIdentifier(), $capturedContextJson);
         }

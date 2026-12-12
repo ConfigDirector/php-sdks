@@ -784,6 +784,166 @@ final class ClientTelemetryTest extends TestCase
         self::assertSame(['count' => 2, 'event' => ['reason' => 'invalid-context-kind']], $invalidContexts[20]);
     }
 
+    public function testAContextAtTheIdentifierNameAndTraitsSizeLimitsIsCapturedWhole(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $identifier = str_repeat('é', 256);
+        $name = str_repeat('ñ', 256);
+        $traits = self::proPlanTraitsOfJsonBytes(65_536);
+
+        $client->getValue('unknown-page-size', 10, new Context(id: $identifier, name: $name, traits: $traits));
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame(
+            [['id' => $identifier, 'kind' => 'user', 'name' => $name, 'traits' => $traits, 'anonymous' => false]],
+            $this->capturedContextsOfTheOnlyReport(),
+        );
+        self::assertSame([], $this->invalidContextsOfTheOnlyReport());
+    }
+
+    public function testAnIdentifierThatIsNotUtf8IsCountedInTheCharactersItIsReportedWithAndIsCapturedAt256OfThem(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+
+        $client->getValue('unknown-page-size', 10, new Context(id: str_repeat('é', 255) . "\xFF"));
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame(
+            [['id' => str_repeat('é', 255) . "\u{FFFD}", 'kind' => 'user', 'anonymous' => false]],
+            $this->capturedContextsOfTheOnlyReport(),
+        );
+        self::assertSame([], $this->invalidContextsOfTheOnlyReport());
+    }
+
+    public function testAnIdentifierThatIsNotUtf8AndIsReportedWith257CharactersIsCountedAsIdentifierTooLong(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+
+        $client->getValue('unknown-page-size', 10, new Context(id: str_repeat('é', 256) . "\xFF"));
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame([], $this->capturedContextsOfTheOnlyReport());
+        self::assertSame(
+            [['count' => 1, 'event' => ['reason' => 'identifier-too-long']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+    }
+
+    public function testAContextOverTheIdentifierNameAndTraitsSizeLimitsIsCountedAsIdentifierTooLong(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $context = new Context(
+            id: str_repeat('7', 257),
+            name: str_repeat('n', 257),
+            traits: self::proPlanTraitsOfJsonBytes(65_537),
+        );
+
+        $client->getValue('unknown-page-size', 10, $context);
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame(
+            [['count' => 1, 'event' => ['reason' => 'identifier-too-long']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+    }
+
+    public function testAContextOverTheNameAndTheTraitsSizeLimitsIsCountedAsNameTooLong(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $context = new Context(id: 'user-42', name: str_repeat('n', 257), traits: self::proPlanTraitsOfJsonBytes(65_537));
+
+        $client->getValue('unknown-page-size', 10, $context);
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame(
+            [['count' => 1, 'event' => ['reason' => 'name-too-long']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+    }
+
+    public function testAContextWithAnIdentifierOf257CharactersIsEvaluatedWithButNotCapturedAndEachReadIsCountedAsIdentifierTooLong(): void
+    {
+        $this->startSdkServerServing(['page-size' => self::integerConfigServingFiftyToTheProPlan()]);
+        $client = $this->initializedClient();
+        $identifier = str_repeat('7', 257);
+        $context = new Context(id: $identifier, traits: ['plan' => 'pro']);
+
+        $pageSizes = [$client->getValue('page-size', 10, $context), $client->getValue('page-size', 10, $context)];
+        $client->dispose();
+
+        self::assertSame([50, 50], $pageSizes);
+        self::assertSame([], $this->capturedContextsKeptInTheLocalStore());
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame([], $this->capturedContextsOfTheOnlyReport());
+        self::assertSame(
+            [['count' => 2, 'event' => ['reason' => 'identifier-too-long']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+        [$evaluation] = $this->evaluationsOfTheOnlyReport();
+        self::assertSame(2, $evaluation['count']);
+        self::assertIsArray($evaluation['event']);
+        self::assertSame($identifier, $evaluation['event']['contextId']);
+        self::assertSame(['value' => '50'], $evaluation['event']['evaluatedValue']);
+        self::assertSame([], $this->logger->contextsLoggedAt(LogLevel::WARNING));
+        self::assertSame([], $this->logger->contextsLoggedAt(LogLevel::ERROR));
+    }
+
+    public function testAContextWithANameOf257CharactersIsEvaluatedWithButNotCapturedAndIsCountedAsNameTooLong(): void
+    {
+        $this->startSdkServerServing(['page-size' => self::integerConfigServingFiftyToTheProPlan()]);
+        $client = $this->initializedClient();
+        $context = new Context(id: 'user-42', name: str_repeat('n', 257), traits: ['plan' => 'pro']);
+
+        $pageSize = $client->getValue('page-size', 10, $context);
+        $client->dispose();
+
+        self::assertSame(50, $pageSize);
+        self::assertSame([], $this->capturedContextsKeptInTheLocalStore());
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame([], $this->capturedContextsOfTheOnlyReport());
+        self::assertSame(
+            [['count' => 1, 'event' => ['reason' => 'name-too-long']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+        [$evaluation] = $this->evaluationsOfTheOnlyReport();
+        self::assertIsArray($evaluation['event']);
+        self::assertSame('user-42', $evaluation['event']['contextId']);
+        self::assertSame(['value' => '50'], $evaluation['event']['evaluatedValue']);
+    }
+
+    public function testAContextWithTraitsOf65537BytesOfJsonIsEvaluatedWithButNotCapturedAndIsCountedAsTraitsTooLarge(): void
+    {
+        $this->startSdkServerServing(['page-size' => self::integerConfigServingFiftyToTheProPlan()]);
+        $client = $this->initializedClient();
+        $context = new Context(id: 'user-42', traits: self::proPlanTraitsOfJsonBytes(65_537));
+
+        $pageSize = $client->getValue('page-size', 10, $context);
+        $client->dispose();
+
+        self::assertSame(50, $pageSize);
+        self::assertSame([], $this->capturedContextsKeptInTheLocalStore());
+        $this->endARequestAfterTheFlushInterval();
+        self::assertSame([], $this->capturedContextsOfTheOnlyReport());
+        self::assertSame(
+            [['count' => 1, 'event' => ['reason' => 'traits-too-large']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+        [$evaluation] = $this->evaluationsOfTheOnlyReport();
+        self::assertIsArray($evaluation['event']);
+        self::assertSame('user-42', $evaluation['event']['contextId']);
+        self::assertSame(['value' => '50'], $evaluation['event']['evaluatedValue']);
+    }
+
     public function testSeventyPercentOfTheEventQueueLimitIsKeptForEvaluationsAndTheOldestOverItAreReportedAsDropped(): void
     {
         $this->startSdkServerServing([]);
@@ -922,11 +1082,13 @@ final class ClientTelemetryTest extends TestCase
         $this->startSdkServerServing([]);
         foreach (range(1, 8) as $number) {
             $client = $this->initializedClient();
-            $client->getValue(
-                'unknown-flag',
-                false,
-                new Context(id: "user-{$number}", traits: ['biography' => str_repeat('a', 1_048_576)]),
-            );
+            foreach (range(1, 17) as $contextNumber) {
+                $client->getValue(
+                    'unknown-flag',
+                    false,
+                    new Context(id: "user-{$number}-{$contextNumber}", traits: self::biographyAtTheTraitsSizeLimit()),
+                );
+            }
             $client->dispose();
         }
         $clientWhoseTelemetryStillFits = $this->initializedClient();
@@ -935,12 +1097,14 @@ final class ClientTelemetryTest extends TestCase
 
         $this->endARequestAfterTheFlushInterval();
 
+        $identifiersCaptured = array_column($this->capturedContextsOfTheOnlyReport(), 'id');
+        self::assertCount(120, $identifiersCaptured);
+        self::assertSame(['user-1-1', 'user-7-17', 'user-9'], [
+            $identifiersCaptured[0],
+            ...array_slice($identifiersCaptured, -2),
+        ]);
         self::assertSame(
-            ['user-1', 'user-2', 'user-3', 'user-4', 'user-5', 'user-6', 'user-7', 'user-9'],
-            array_column($this->capturedContextsOfTheOnlyReport(), 'id'),
-        );
-        self::assertSame(
-            ['evaluatedConfig' => 1, 'capturedContexts' => 1],
+            ['evaluatedConfig' => 17, 'capturedContexts' => 17],
             $this->bodyOfTheOnlyReport()['droppedEvents'],
         );
     }
@@ -1560,15 +1724,60 @@ final class ClientTelemetryTest extends TestCase
         self::assertSame([['id' => 'user-42']], $this->capturedContextsOfTheOnlyReport());
     }
 
+    public function testStoredTelemetryThatHoldsOnlyCountsOfContextsOverASizeLimitIsReported(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $client->dispose();
+        file_put_contents(
+            $this->localStoreFolder() . DIRECTORY_SEPARATOR . 'telemetry.jsonl',
+            '{"collectingSince":1794484800000,"invalidContextCountsBySizeLimitReason":{"traits-too-large":3}}' . "\n",
+        );
+        file_put_contents(
+            $this->localStoreFolder() . DIRECTORY_SEPARATOR . 'telemetry-tally.json',
+            '{"collectingSince":1794484800000}',
+        );
+
+        $this->endARequestAfterTheFlushInterval();
+
+        self::assertSame(
+            [['count' => 3, 'event' => ['reason' => 'traits-too-large']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+    }
+
+    public function testStoredCountsOfContextsOverASizeLimitWhoseReasonThisVersionDoesNotKnowAreLeftOutOfTheReport(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $client->getValue('unknown-flag', false);
+        $client->dispose();
+        file_put_contents(
+            $this->localStoreFolder() . DIRECTORY_SEPARATOR . 'telemetry.jsonl',
+            '{"collectingSince":1794484800000,'
+            . '"invalidContextCountsBySizeLimitReason":{"kind-too-long":4,"name-too-long":2}}' . "\n",
+            FILE_APPEND,
+        );
+
+        $this->endARequestAfterTheFlushInterval();
+
+        self::assertSame(
+            [['count' => 2, 'event' => ['reason' => 'name-too-long']]],
+            $this->invalidContextsOfTheOnlyReport(),
+        );
+    }
+
     public function testALargeReportIsSentAtOnceWithoutAskingTheServerWhetherToContinue(): void
     {
         $this->startSdkServerServing([]);
         $client = $this->initializedClient();
-        $client->getValue(
-            'unknown-flag',
-            false,
-            new Context(id: 'user-42', traits: ['biography' => str_repeat('a', 1_100_000)]),
-        );
+        foreach (range(1, 17) as $contextNumber) {
+            $client->getValue(
+                'unknown-flag',
+                false,
+                new Context(id: "user-{$contextNumber}", traits: self::biographyAtTheTraitsSizeLimit()),
+            );
+        }
         $client->dispose();
 
         $this->endARequestAfterTheFlushInterval();
@@ -1870,6 +2079,28 @@ final class ClientTelemetryTest extends TestCase
     }
 
     /**
+     * @return list<mixed>
+     */
+    private function capturedContextsKeptInTheLocalStore(): array
+    {
+        $telemetryFileLines = file(
+            $this->localStoreFolder() . DIRECTORY_SEPARATOR . 'telemetry.jsonl',
+            FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES,
+        );
+        self::assertIsArray($telemetryFileLines);
+
+        $capturedContexts = [];
+        foreach ($telemetryFileLines as $telemetryFileLine) {
+            $telemetryOfAClient = json_decode($telemetryFileLine, associative: true, flags: JSON_THROW_ON_ERROR);
+            self::assertIsArray($telemetryOfAClient);
+            self::assertIsArray($telemetryOfAClient['capturedContexts']);
+            $capturedContexts = [...$capturedContexts, ...array_values($telemetryOfAClient['capturedContexts'])];
+        }
+
+        return $capturedContexts;
+    }
+
+    /**
      * @return list<RecordedRequest>
      */
     private function telemetryRequestsReceived(): array
@@ -2124,6 +2355,24 @@ final class ClientTelemetryTest extends TestCase
                 'defaultVariationId' => 'variation-25',
             ],
         ];
+    }
+
+    /**
+     * @return array{biography: string}
+     */
+    private static function biographyAtTheTraitsSizeLimit(): array
+    {
+        return ['biography' => str_repeat('a', 65_536 - strlen('{"biography":""}'))];
+    }
+
+    /**
+     * @return array{plan: string, note: string}
+     */
+    private static function proPlanTraitsOfJsonBytes(int $bytes): array
+    {
+        $noteBytes = $bytes - strlen('{"plan":"pro","note":""}');
+
+        return ['plan' => 'pro', 'note' => str_repeat('x', $noteBytes % 2) . str_repeat('é', intdiv($noteBytes, 2))];
     }
 
     /**

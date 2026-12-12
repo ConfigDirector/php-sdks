@@ -13,7 +13,7 @@ if (!isset($argv)) {
     throw new RuntimeException('This script takes its arguments from the command line.');
 }
 [, $autoloadFile, $storagePath, $serverUrl, $flushInterval, $fileAwaitedBeforeEnding] = $argv;
-$bytesOfTheBiographyOfTheContext = (int) ($argv[6] ?? 0);
+$numberOfContextsWithTraitsAtTheSizeLimit = (int) ($argv[6] ?? 0);
 
 require $autoloadFile;
 
@@ -37,12 +37,12 @@ $client = ConfigDirector::createClient(
     telemetry: new TelemetryOptions(flushInterval: (int) $flushInterval),
 );
 $client->initialize();
-$pageSize = $client->getValue(
-    'page-size',
-    10,
-    new Context(id: 'user-42', traits: array_filter(['biography' => str_repeat('a', $bytesOfTheBiographyOfTheContext)])),
-);
+$pageSize = $client->getValue('page-size', 10, new Context(id: 'user-42'));
 echo "page-size: {$pageSize}\n";
+$traitsAtTheSizeLimit = ['biography' => str_repeat('a', 65_536 - strlen('{"biography":""}'))];
+for ($contextNumber = 1; $contextNumber <= $numberOfContextsWithTraitsAtTheSizeLimit; $contextNumber++) {
+    $client->getValue('page-size', 10, new Context(id: "user-{$contextNumber}", traits: $traitsAtTheSizeLimit));
+}
 
 while ($fileAwaitedBeforeEnding !== '' && !file_exists($fileAwaitedBeforeEnding)) {
     usleep(1_000);

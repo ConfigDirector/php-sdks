@@ -67,6 +67,11 @@ final class CollectedTelemetry
         return $this->invalidContextSubmissions->countSubmissions($kindSample, $count);
     }
 
+    public function countContextsOverASizeLimit(ContextSizeLimitReason $reason, int $count): void
+    {
+        $this->invalidContextSubmissions->countSubmissionsOverASizeLimit($reason, $count);
+    }
+
     /**
      * @return list<TrackedEventWarning>
      */
@@ -93,6 +98,7 @@ final class CollectedTelemetry
         return $this->evaluationsCollected() === 0
             && $this->capturedContextsCollected() === 0
             && $this->invalidContextSubmissions->countsByKindSample() === []
+            && $this->invalidContextSubmissions->countsBySizeLimitReason() === []
             && $this->trackedEventQueue->entryJsons() === [];
     }
 
@@ -115,21 +121,23 @@ final class CollectedTelemetry
     public function telemetryFileLine(): string
     {
         $invalidContextSubmissions = $this->invalidContextSubmissions;
+        $storedTelemetry = [
+            'collectingSince' => $this->collectingSinceEpochMilliseconds,
+            'metaContext' => $this->metaContext,
+            'evaluationCounts' => $this->evaluationCountsByEventJson->entriesByKey(),
+            'capturedContexts' => $this->capturedContextJsonsByKindAndIdentifier->entriesByKey(),
+            'invalidContextCounts' => $invalidContextSubmissions->countsByKindSample(),
+            'invalidContextCountBeyondTheSampleLimit' => $invalidContextSubmissions->countBeyondTheSampleLimit(),
+            'droppedEvaluations' => $this->droppedEvaluations,
+            'droppedCapturedContexts' => $this->droppedCapturedContexts,
+            'trackedEvents' => $this->trackedEventQueue->entryJsons(),
+        ];
+        $countsBySizeLimitReason = $invalidContextSubmissions->countsBySizeLimitReason();
+        if ($countsBySizeLimitReason !== []) {
+            $storedTelemetry['invalidContextCountsBySizeLimitReason'] = $countsBySizeLimitReason;
+        }
 
-        return json_encode(
-            [
-                'collectingSince' => $this->collectingSinceEpochMilliseconds,
-                'metaContext' => $this->metaContext,
-                'evaluationCounts' => $this->evaluationCountsByEventJson->entriesByKey(),
-                'capturedContexts' => $this->capturedContextJsonsByKindAndIdentifier->entriesByKey(),
-                'invalidContextCounts' => $invalidContextSubmissions->countsByKindSample(),
-                'invalidContextCountBeyondTheSampleLimit' => $invalidContextSubmissions->countBeyondTheSampleLimit(),
-                'droppedEvaluations' => $this->droppedEvaluations,
-                'droppedCapturedContexts' => $this->droppedCapturedContexts,
-                'trackedEvents' => $this->trackedEventQueue->entryJsons(),
-            ],
-            self::JSON_FLAGS,
-        );
+        return json_encode($storedTelemetry, self::JSON_FLAGS);
     }
 
     /**
@@ -160,6 +168,13 @@ final class CollectedTelemetry
         );
         if ($countBeyondTheSampleLimit > 0) {
             $this->countInvalidContexts(kindSample: null, count: $countBeyondTheSampleLimit);
+        }
+        $countsBySizeLimitReason = self::countsIn($telemetryOfAClient['invalidContextCountsBySizeLimitReason'] ?? null);
+        foreach ($countsBySizeLimitReason as $reason => $count) {
+            $sizeLimitReason = ContextSizeLimitReason::tryFrom((string) $reason);
+            if ($sizeLimitReason !== null) {
+                $this->countContextsOverASizeLimit($sizeLimitReason, $count);
+            }
         }
         $trackedEvents = $telemetryOfAClient['trackedEvents'] ?? null;
         foreach (is_array($trackedEvents) ? $trackedEvents : [] as $entryJson) {
@@ -204,6 +219,9 @@ final class CollectedTelemetry
                 $this->invalidContextSubmissions->countBeyondTheSampleLimit(),
                 '{"reason":"invalid-context-kind"}',
             );
+        }
+        foreach ($this->invalidContextSubmissions->countsBySizeLimitReason() as $reason => $count) {
+            $invalidContext[] = $aggregatedEntryJson($count, json_encode(['reason' => $reason], self::JSON_FLAGS));
         }
 
         return sprintf(

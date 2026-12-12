@@ -161,7 +161,7 @@ final class ClientTelemetryAcrossRequestsTest extends TestCase
 
         $killedRequest = PhpProcess::running(
             __DIR__ . '/Processes/serve-a-request-that-reads-a-config.php',
-            [$this->storagePath, $server->url, '60000', '', '1048576'],
+            [$this->storagePath, $server->url, '60000', '', '16'],
             commandPrefix: self::SMALLEST_FILE_SIZE_LIMIT_OF_THE_SHELL,
         )->finished();
         $this->requestWithAFlushIntervalOf(60_000)->finished();
