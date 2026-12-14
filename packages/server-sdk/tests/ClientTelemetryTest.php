@@ -492,6 +492,48 @@ final class ClientTelemetryTest extends TestCase
         self::assertSame(['valueId' => '4qBYlOkVzYs4hAdnxcpwoJ'], $evaluation['event']['evaluatedValue']);
     }
 
+    public function testAStringOf250EmojiIs500Utf16CodeUnitsAndIsReportedAsText(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $client->getValue('unknown-banner', str_repeat('😀', 250));
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+
+        [$evaluation] = $this->evaluationsOfTheOnlyReport();
+        self::assertIsArray($evaluation['event']);
+        self::assertSame(['value' => str_repeat('😀', 250)], $evaluation['event']['defaultValue']);
+    }
+
+    public function testAStringOf499XAndOneEmojiIs501Utf16CodeUnitsAndIsReportedByItsValueId(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $client->getValue('unknown-banner', str_repeat('x', 499) . '😀');
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+
+        [$evaluation] = $this->evaluationsOfTheOnlyReport();
+        self::assertIsArray($evaluation['event']);
+        self::assertSame(['valueId' => '1vCVAH3XJ2eck5t7qIQbSE'], $evaluation['event']['defaultValue']);
+    }
+
+    public function testAStringOf501EAcuteIsReportedByItsValueId(): void
+    {
+        $this->startSdkServerServing([]);
+        $client = $this->initializedClient();
+        $client->getValue('unknown-banner', str_repeat('é', 501));
+        $client->dispose();
+
+        $this->endARequestAfterTheFlushInterval();
+
+        [$evaluation] = $this->evaluationsOfTheOnlyReport();
+        self::assertIsArray($evaluation['event']);
+        self::assertSame(['valueId' => '2blrIABrK4BOH6Wsh0Etpf'], $evaluation['event']['defaultValue']);
+    }
+
     public function testALongStringServedByConfigDirectorIsReportedByTheValueIdItCameWith(): void
     {
         $this->startSdkServerServing([

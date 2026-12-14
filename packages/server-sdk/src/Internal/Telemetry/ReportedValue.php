@@ -67,9 +67,17 @@ final class ReportedValue
     private static function isShortEnoughToReportAsText(string $text): bool
     {
         return match (preg_match('/^.{0,' . self::MAXIMUM_CHARACTERS_REPORTED_AS_TEXT . '}\z/su', $text)) {
-            1 => true,
+            1 => self::lengthInUtf16CodeUnitsOf($text) <= self::MAXIMUM_CHARACTERS_REPORTED_AS_TEXT,
             0 => false,
             false => strlen($text) <= self::MAXIMUM_CHARACTERS_REPORTED_AS_TEXT,
         };
+    }
+
+    private static function lengthInUtf16CodeUnitsOf(string $utf8Text): int
+    {
+        $characterCount = preg_match_all('/./su', $utf8Text);
+        $characterCountOutsideTheBasicMultilingualPlane = preg_match_all('/[^\x{0}-\x{FFFF}]/u', $utf8Text);
+
+        return (int) $characterCount + (int) $characterCountOutsideTheBasicMultilingualPlane;
     }
 }
