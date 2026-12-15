@@ -9,7 +9,8 @@ final readonly class TelemetrySendingPause
     public function __construct(
         private int $recordedAtEpochMilliseconds,
         private int $untilEpochMilliseconds,
-        private ?int $refusalStatus,
+        private ?int $rejectionStatus,
+        public int $rejectedReportsInARow,
     ) {}
 
     public function epochMillisecondsSendingIsHeldUntil(int $nowEpochMilliseconds): int
@@ -19,13 +20,19 @@ final readonly class TelemetrySendingPause
         return $wasRecordedByAClockSetBackSince ? 0 : $this->untilEpochMilliseconds;
     }
 
+    public function withTheRunOfRejectedReportsEnded(): self
+    {
+        return new self($this->recordedAtEpochMilliseconds, $this->untilEpochMilliseconds, $this->rejectionStatus, 0);
+    }
+
     public function toJson(): string
     {
         return json_encode(
             [
                 'recordedAt' => $this->recordedAtEpochMilliseconds,
                 'until' => $this->untilEpochMilliseconds,
-                'refusalStatus' => $this->refusalStatus,
+                'refusalStatus' => $this->rejectionStatus,
+                'rejectedReportsInARow' => $this->rejectedReportsInARow,
             ],
             JSON_THROW_ON_ERROR,
         );
@@ -40,14 +47,17 @@ final readonly class TelemetrySendingPause
 
         $recordedAt = $fileContents['recordedAt'] ?? null;
         $until = $fileContents['until'] ?? null;
-        $refusalStatus = $fileContents['refusalStatus'] ?? null;
+        $rejectionStatus = $fileContents['refusalStatus'] ?? null;
+        $rejectedReportsInARow = $fileContents['rejectedReportsInARow'] ?? null;
 
         $isWhatTheSdkStores = StoredNumber::isEpochMilliseconds($recordedAt)
             && StoredNumber::isEpochMilliseconds($until)
-            && ($refusalStatus === null || is_int($refusalStatus));
+            && ($rejectionStatus === null || is_int($rejectionStatus))
+            && is_int($rejectedReportsInARow)
+            && $rejectedReportsInARow >= 0;
 
         return $isWhatTheSdkStores
-            ? new self($recordedAt, $until, $refusalStatus)
+            ? new self($recordedAt, $until, $rejectionStatus, $rejectedReportsInARow)
             : null;
     }
 }

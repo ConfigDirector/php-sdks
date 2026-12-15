@@ -7,7 +7,7 @@ namespace ConfigDirector\Internal\Telemetry;
 enum ReportAnswerKind
 {
     case Accepted;
-    case RefusedUnrecoverably;
-    case Refused;
+    case Rejected;
+    case OtherErrorStatus;
     case Unanswered;
 }

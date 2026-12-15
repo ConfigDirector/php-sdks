@@ -14,8 +14,7 @@ final readonly class PollAttempt
         public ?StoredPayload $freshPayload = null,
         public bool $freshPayloadCameFromTheServer = false,
         public ?UnsentPoll $unsentBecause = null,
-        public ?ConfigDirectorConnectionException $failure = null,
-        public bool $failedUnrecoverably = false,
+        public ConfigDirectorConnectionException|PollRejection|null $failure = null,
     ) {}
 
     public static function unsent(UnsentPoll $because, int $nextPollDueAtEpochMilliseconds): self
@@ -37,11 +36,13 @@ final readonly class PollAttempt
         return new self($nextPollDueAtEpochMilliseconds, $payloadConfirmedFresh);
     }
 
-    public static function failed(
-        ConfigDirectorConnectionException $failure,
-        bool $failedUnrecoverably,
-        int $nextPollDueAtEpochMilliseconds,
-    ): self {
-        return new self($nextPollDueAtEpochMilliseconds, failure: $failure, failedUnrecoverably: $failedUnrecoverably);
+    public static function failed(ConfigDirectorConnectionException $failure, int $nextPollDueAtEpochMilliseconds): self
+    {
+        return new self($nextPollDueAtEpochMilliseconds, failure: $failure);
+    }
+
+    public static function rejected(PollRejection $rejection, int $nextPollDueAtEpochMilliseconds): self
+    {
+        return new self($nextPollDueAtEpochMilliseconds, failure: $rejection);
     }
 }

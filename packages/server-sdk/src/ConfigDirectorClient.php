@@ -21,7 +21,7 @@ interface ConfigDirectorClient
      *
      * When it returns without values, every read returns its in-code default value until values
      * arrive. It logs a warning when the wait reached the timeout, and nothing more when an
-     * error already logged says why, such as a request ConfigDirector refused. On a disposed
+     * error already logged says why, such as a request ConfigDirector rejected. On a disposed
      * client it logs a warning and the client stays not ready.
      *
      * In offline mode it makes the client ready with the values of `connection.values`, or with
@@ -203,13 +203,17 @@ interface ConfigDirectorClient
      *   values that are new or changed, the first time included.
      * - `configEvaluated`: called with a {@see ConfigEvaluatedEvent} each time {@see getValue()},
      *   {@see evaluate()} or a watch evaluates a config, before the read returns.
-     * - `connectionError`: called with a {@see ConnectionErrorEvent} when ConfigDirector refuses
+     * - `connectionError`: called with a {@see ConnectionErrorEvent} when ConfigDirector rejects
      *   a request with a 4xx status other than 429, for example because the server SDK key is
-     *   wrong. The SDK then does not ask ConfigDirector again for one hour, or for the polling
-     *   interval when that is longer. It is called in the
-     *   process that sent the request: during {@see initialize()}, when the client is disposed
-     *   of, or during a read of a long-lived client. The client of a test client also has it called
-     *   by {@see \ConfigDirector\Testing\TestClient::failInitialization()}.
+     *   wrong, and no request of this host was rejected since ConfigDirector last accepted one.
+     *   The handlers run in the process that sent the rejected request: during
+     *   {@see initialize()}, when the client is disposed of, or during a read of a long-lived
+     *   client. The client of a test client also runs them on
+     *   {@see \ConfigDirector\Testing\TestClient::failInitialization()}. After a rejection, the
+     *   SDK asks ConfigDirector again after 1, 2, 4, 8, 16 and 32 minutes, then every 60 minutes,
+     *   each wait a random length between half the step and the whole step and never shorter
+     *   than the polling interval, and starts over at the first step once a request is accepted.
+     *   Each later rejection in a row logs one warning and runs no handler.
      *
      * The client receives values during {@see initialize()}. A long-lived client, one that has
      * lived longer than the telemetry flush interval as in a queue worker, also looks at the local

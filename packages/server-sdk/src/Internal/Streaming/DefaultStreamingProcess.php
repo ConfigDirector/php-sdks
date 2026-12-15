@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Streaming;
 
-use ConfigDirector\ConfigDirectorConnectionException;
 use ConfigDirector\ConfigDirectorException;
 use ConfigDirector\Internal\LocalStore\ExclusiveTelemetryLock;
 use ConfigDirector\Internal\LocalStore\LocalStoreOpenedOnFirstUse;
@@ -104,22 +103,9 @@ final class DefaultStreamingProcess implements StreamingProcess
         );
     }
 
-    /**
-     * @throws ConfigDirectorConnectionException
-     */
     public function advance(): void
     {
-        try {
-            $this->transport->advance();
-        } catch (ConfigDirectorConnectionException $unrecoverableError) {
-            $this->logger->error(
-                '[StreamingProcess] The connection encountered an unrecoverable error and will not be retried. The '
-                . 'streaming process stops.',
-                ['exception' => $unrecoverableError],
-            );
-
-            throw $unrecoverableError;
-        }
+        $this->transport->advance();
 
         if ($this->transport->hasStoredAPayloadOfTheOpenStream()) {
             $this->localStoreFedByTheStream->confirmTheStoredPayloadIsFreshWhenDue();

@@ -11,8 +11,21 @@ final readonly class PollingPause
         public int $recordedAtEpochMilliseconds,
         public int $untilEpochMilliseconds,
         public bool $pollFailed,
-        public ?int $refusalStatus,
+        public ?int $statusOfTheFailedPoll,
+        public int $rejectionsInARow,
     ) {}
+
+    public function withTheRunOfRejectionsEnded(): self
+    {
+        return new self(
+            $this->sessionId,
+            $this->recordedAtEpochMilliseconds,
+            $this->untilEpochMilliseconds,
+            $this->pollFailed,
+            $this->statusOfTheFailedPoll,
+            0,
+        );
+    }
 
     public function epochMillisecondsPollsAreHeldUntil(int $nowEpochMilliseconds): int
     {
@@ -29,7 +42,8 @@ final readonly class PollingPause
                 'recordedAt' => $this->recordedAtEpochMilliseconds,
                 'until' => $this->untilEpochMilliseconds,
                 'pollFailed' => $this->pollFailed,
-                'refusalStatus' => $this->refusalStatus,
+                'refusalStatus' => $this->statusOfTheFailedPoll,
+                'rejectionsInARow' => $this->rejectionsInARow,
             ],
             JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         );
@@ -46,14 +60,19 @@ final readonly class PollingPause
         $recordedAt = $fileContents['recordedAt'] ?? null;
         $until = $fileContents['until'] ?? null;
         $pollFailed = $fileContents['pollFailed'] ?? null;
-        $refusalStatus = $fileContents['refusalStatus'] ?? null;
+        $statusOfTheFailedPoll = $fileContents['refusalStatus'] ?? null;
+        $rejectionsInARow = $fileContents['rejectionsInARow'] ?? null;
         $hasEveryField = is_string($sessionId)
             && $sessionId !== ''
             && StoredNumber::isEpochMilliseconds($recordedAt)
             && StoredNumber::isEpochMilliseconds($until)
             && is_bool($pollFailed)
-            && ($refusalStatus === null || is_int($refusalStatus));
+            && ($statusOfTheFailedPoll === null || is_int($statusOfTheFailedPoll))
+            && is_int($rejectionsInARow)
+            && $rejectionsInARow >= 0;
 
-        return $hasEveryField ? new self($sessionId, $recordedAt, $until, $pollFailed, $refusalStatus) : null;
+        return $hasEveryField
+            ? new self($sessionId, $recordedAt, $until, $pollFailed, $statusOfTheFailedPoll, $rejectionsInARow)
+            : null;
     }
 }

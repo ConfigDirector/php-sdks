@@ -31,6 +31,7 @@ use ConfigDirector\TelemetryOptions;
 use ConfigDirector\Testing\TestClient;
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
+use Random\Randomizer;
 
 final class ClientFactory
 {
@@ -151,6 +152,7 @@ final class ClientFactory
         $clientLifetime = new ClientLifetime($clock, $telemetryOptions->flushInterval);
         $localStore = new LocalStoreOpenedOnFirstUse($serverSdkKey, $connectionOptions->storagePath, $logger);
         $pollingEndpoint = new PollingEndpoint($connectionOptions->url, $serverSdkKey, $metadata, $sdkIdentity);
+        $randomizer = new Randomizer();
 
         return [
             new LocalStoreConnection(
@@ -162,6 +164,7 @@ final class ClientFactory
                     $clientLifetime,
                     $clock,
                     $logger,
+                    $randomizer->nextFloat(...),
                     $eventHandlers->deliverConnectionError(...),
                     $reportPayloadReceivedByAPoll,
                 ),
@@ -173,6 +176,7 @@ final class ClientFactory
                     new TelemetryEndpoint($connectionOptions->url, $serverSdkKey, $metadata, $sdkIdentity),
                     $telemetryOptions->eventQueueLimit,
                     $clock,
+                    $randomizer->nextFloat(...),
                     $logger,
                 ),
                 $telemetryOptions->flushInterval,

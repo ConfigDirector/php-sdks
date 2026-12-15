@@ -201,16 +201,16 @@ final class ClientTelemetryAcrossRequestsTest extends TestCase
         self::assertSame(10, array_sum(self::evaluationCountsOfEachReport($reports)));
     }
 
-    public function testAfterARequestIsRefusedWithA401TheRequestsThatFollowSendNoReport(): void
+    public function testAfterARequestIsRejectedWithA401TheRequestsThatFollowSendNoReport(): void
     {
         $server = $this->serverAnsweringThePollThen([['status' => 401], ['status' => 200], ['status' => 200]]);
 
-        $outputOfTheRefusedRequest = $this->outputLinesOfARequestThatEndsAfterItsFlushIntervalOfOneMillisecond();
+        $outputOfTheRejectedRequest = $this->outputLinesOfARequestThatEndsAfterItsFlushIntervalOfOneMillisecond();
         $outputOfTheSecondRequest = $this->outputLinesOfARequestThatEndsAfterItsFlushIntervalOfOneMillisecond();
         $outputOfTheThirdRequest = $this->outputLinesOfARequestThatEndsAfterItsFlushIntervalOfOneMillisecond();
 
-        self::assertContains('page-size: 25', $outputOfTheRefusedRequest);
-        self::assertContains('warning-logged 401', $outputOfTheRefusedRequest);
+        self::assertContains('page-size: 25', $outputOfTheRejectedRequest);
+        self::assertContains('warning-logged 401', $outputOfTheRejectedRequest);
         self::assertSame(['page-size: 25'], $outputOfTheSecondRequest);
         self::assertSame(['page-size: 25'], $outputOfTheThirdRequest);
         self::assertCount(1, self::telemetryRequestsReceivedBy($server));

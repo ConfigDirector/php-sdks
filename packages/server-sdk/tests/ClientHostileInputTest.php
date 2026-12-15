@@ -111,7 +111,7 @@ final class ClientHostileInputTest extends TestCase
         $this->writeTheFileOfTheLocalStore(
             'polling-pause-' . hash('sha384', $this->server->url . '/server/polling/v1') . '.json',
             '{"sessionId":"session-1","recordedAt":1,"until":9223372036854775807,"pollFailed":true,'
-            . '"refusalStatus":null}',
+            . '"refusalStatus":null,"rejectionsInARow":0}',
         );
         $client = $this->client();
 

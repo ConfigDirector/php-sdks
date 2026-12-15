@@ -188,7 +188,7 @@ final class ClientInitializationTest extends TestCase
         self::assertSame($storedPayloadOfAnEarlierVersion, file_get_contents($payloadFileOfAnEarlierVersion));
     }
 
-    public function testAClientWhosePollIsRefusedIsNotReadyAndReturnsInCodeDefaultValues(): void
+    public function testAClientWhosePollIsAnsweredWithA503IsNotReadyAndReturnsInCodeDefaultValues(): void
     {
         $server = $this->serverAnswering([['status' => 503]]);
         $client = $this->clientPolling($server, new RecordingLogger());
@@ -210,7 +210,7 @@ final class ClientInitializationTest extends TestCase
         );
     }
 
-    public function testARefusedPollLogsOneErrorWithItsStatusAndNoWarning(): void
+    public function testAPollAnsweredWithA503LogsOneErrorWithItsStatusAndNoWarning(): void
     {
         $server = $this->serverAnswering([['status' => 503]]);
         $logger = new RecordingLogger();
@@ -343,7 +343,7 @@ final class ClientInitializationTest extends TestCase
         self::assertSame([], StackTraceArguments::holding('server-sdk-key-to-keep-secret', $loggerFailure));
     }
 
-    public function testAPollRefusedWithA401FiresConnectionErrorWithTheStatus(): void
+    public function testAPollRejectedWithA401FiresConnectionErrorWithTheStatus(): void
     {
         $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
         $connectionErrorStatuses = [];
@@ -365,37 +365,52 @@ final class ClientInitializationTest extends TestCase
         self::assertSame([401], $connectionErrorStatuses);
     }
 
-    public function testAPollRefusedWithA401UnderAPollingIntervalOfOneHourAndOneSecondIsLoggedAsNotSentAgainFor61Minutes(): void
+    public function testAPollRejectedWithA404LetsInitializeReturnWellBeforeItsTimeoutWithoutValues(): void
     {
-        $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
-        $client = ConfigDirector::createClient(
-            serverSdkKey: 'server-sdk-key',
-            connection: new ConnectionOptions(
-                pollingInterval: 3_601,
-                url: $server->url,
-                storagePath: $this->storagePath,
-            ),
-        );
-
-        $this->expectOutputRegex('/\A(?=.*for 61 minutes\..*for 61 minutes\.)(?!.*one hour)[^\r\n]*\R\z/');
+        $server = $this->serverAnswering([['status' => 404, 'body' => 'Not Found']]);
+        $client = $this->clientPolling($server, new RecordingLogger(), timeout: 10_000);
+        $startedAt = hrtime(true);
 
         $client->initialize();
+        $initializationMilliseconds = intdiv(hrtime(true) - $startedAt, 1_000_000);
+
+        self::assertLessThan(2_000, $initializationMilliseconds);
+        self::assertFalse($client->isReady());
     }
 
-    public function testAPollRefusedWithA401UnderAPollingIntervalOfFiveMinutesIsLoggedAsNotSentAgainForOneHour(): void
+    public function testAPollRejectedWithA404IsLoggedOnOneLineAsTriedAgainAfterThePollingIntervalOfFiveMinutes(): void
     {
-        $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
+        $server = $this->serverAnswering([['status' => 404, 'body' => 'Not Found']]);
         $client = ConfigDirector::createClient(
             serverSdkKey: 'server-sdk-key',
             connection: new ConnectionOptions(url: $server->url, storagePath: $this->storagePath),
         );
 
-        $this->expectOutputRegex('/\A(?=.*for one hour\..*for one hour\.)[^\r\n]*\R\z/');
+        $this->expectOutputRegex(
+            '/\A(?=.*The connection was rejected\..*Connection failed with status: 404 \(Not Found\)\. The client '
+            . 'will try again in 5 minutes\.)[^\r\n]*\R\z/',
+        );
 
         $client->initialize();
     }
 
-    public function testAPollRefusedWithA503FiresNoConnectionError(): void
+    public function testAPollRejectedWithA404UnderAPollingIntervalOfOneMinuteIsLoggedAsTriedAgainInOneMinute(): void
+    {
+        $server = $this->serverAnswering([['status' => 404, 'body' => 'Not Found']]);
+        $client = ConfigDirector::createClient(
+            serverSdkKey: 'server-sdk-key',
+            connection: new ConnectionOptions(pollingInterval: 60, url: $server->url, storagePath: $this->storagePath),
+        );
+
+        $this->expectOutputRegex(
+            '/\A(?=.*Connection failed with status: 404 \(Not Found\)\. The client will try again in 1 minute\.)'
+            . '[^\r\n]*\R\z/',
+        );
+
+        $client->initialize();
+    }
+
+    public function testAPollAnsweredWithA503FiresNoConnectionError(): void
     {
         $server = $this->serverAnswering([['status' => 503]]);
         $connectionErrors = 0;

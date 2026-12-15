@@ -477,7 +477,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 3_601_000,
                 pollFailed: true,
-                refusalStatus: 401,
+                statusOfTheFailedPoll: 401,
+                rejectionsInARow: 3,
             ),
         );
         $refreshLock->release();
@@ -489,14 +490,15 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 3_601_000,
                 pollFailed: true,
-                refusalStatus: 401,
+                statusOfTheFailedPoll: 401,
+                rejectionsInARow: 3,
             ),
             LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger())
                 ->pollingPause('https://sdk.example.com/server/polling/v1'),
         );
     }
 
-    public function testAPollingPauseRecordedBeforeAPollIsAnsweredIsReadBackWithoutARefusalStatus(): void
+    public function testAPollingPauseRecordedBeforeAPollIsAnsweredIsReadBackWithoutTheStatusOfAFailedPoll(): void
     {
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
         $refreshLock = $store->refreshLockAcquiredWithin(0);
@@ -509,7 +511,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -520,7 +523,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
             $store->pollingPause('https://sdk.example.com/server/polling/v1'),
         );
@@ -539,7 +543,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: true,
-                refusalStatus: 503,
+                statusOfTheFailedPoll: 503,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -559,7 +564,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 3_601_000,
                 pollFailed: true,
-                refusalStatus: 401,
+                statusOfTheFailedPoll: 401,
+                rejectionsInARow: 0,
             ),
         );
 
@@ -570,7 +576,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 2_000,
                 untilEpochMilliseconds: 62_000,
                 pollFailed: true,
-                refusalStatus: 503,
+                statusOfTheFailedPoll: 503,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -581,7 +588,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 3_601_000,
                 pollFailed: true,
-                refusalStatus: 401,
+                statusOfTheFailedPoll: 401,
+                rejectionsInARow: 0,
             ),
             $store->pollingPause('https://sdk.example.com/server/polling/v1'),
         );
@@ -591,7 +599,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 2_000,
                 untilEpochMilliseconds: 62_000,
                 pollFailed: true,
-                refusalStatus: 503,
+                statusOfTheFailedPoll: 503,
+                rejectionsInARow: 0,
             ),
             $store->pollingPause('https://proxy.example.com/server/polling/v1'),
         );
@@ -608,7 +617,7 @@ final class LocalStoreTest extends TestCase
     public function testAPollingPauseFileWithoutASessionIdIsReadAsNoPollingPause(): void
     {
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
-        file_put_contents($this->pollingPauseFilePath(), '{"recordedAt":1000,"until":61000,"pollFailed":true}');
+        file_put_contents($this->pollingPauseFilePath(), '{"recordedAt":1000,"until":61000,"pollFailed":true,"rejectionsInARow":0}');
 
         self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
     }
@@ -618,7 +627,7 @@ final class LocalStoreTest extends TestCase
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
         file_put_contents(
             $this->pollingPauseFilePath(),
-            '{"sessionId":"","recordedAt":1000,"until":61000,"pollFailed":true}',
+            '{"sessionId":"","recordedAt":1000,"until":61000,"pollFailed":true,"rejectionsInARow":0}',
         );
 
         self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
@@ -627,7 +636,7 @@ final class LocalStoreTest extends TestCase
     public function testAPollingPauseFileWithoutTheTimeItWasRecordedIsReadAsNoPollingPause(): void
     {
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
-        file_put_contents($this->pollingPauseFilePath(), '{"sessionId":"session-1","until":61000,"pollFailed":true}');
+        file_put_contents($this->pollingPauseFilePath(), '{"sessionId":"session-1","until":61000,"pollFailed":true,"rejectionsInARow":0}');
 
         self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
     }
@@ -637,7 +646,7 @@ final class LocalStoreTest extends TestCase
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
         file_put_contents(
             $this->pollingPauseFilePath(),
-            '{"sessionId":"session-1","recordedAt":1000,"pollFailed":true}',
+            '{"sessionId":"session-1","recordedAt":1000,"pollFailed":true,"rejectionsInARow":0}',
         );
 
         self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
@@ -646,7 +655,7 @@ final class LocalStoreTest extends TestCase
     public function testAPollingPauseFileThatDoesNotSayWhetherThePollFailedIsReadAsNoPollingPause(): void
     {
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
-        file_put_contents($this->pollingPauseFilePath(), '{"sessionId":"session-1","recordedAt":1000,"until":61000}');
+        file_put_contents($this->pollingPauseFilePath(), '{"sessionId":"session-1","recordedAt":1000,"until":61000,"rejectionsInARow":0}');
 
         self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
     }
@@ -656,7 +665,42 @@ final class LocalStoreTest extends TestCase
         $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
         file_put_contents(
             $this->pollingPauseFilePath(),
-            '{"sessionId":"session-1","recordedAt":1000,"until":61000,"pollFailed":true,"refusalStatus":"401"}',
+            '{"sessionId":"session-1","recordedAt":1000,"until":61000,"pollFailed":true,"refusalStatus":"401","rejectionsInARow":0}',
+        );
+
+        self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
+    }
+
+    public function testAPollingPauseFileWithoutTheRejectionsInARowIsReadAsNoPollingPause(): void
+    {
+        $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
+        file_put_contents(
+            $this->pollingPauseFilePath(),
+            '{"sessionId":"session-1","recordedAt":1000,"until":61000,"pollFailed":true,"refusalStatus":401}',
+        );
+
+        self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
+    }
+
+    public function testAPollingPauseFileWhoseRejectionsInARowAreTextIsReadAsNoPollingPause(): void
+    {
+        $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
+        file_put_contents(
+            $this->pollingPauseFilePath(),
+            '{"sessionId":"session-1","recordedAt":1000,"until":61000,"pollFailed":true,"refusalStatus":401,'
+            . '"rejectionsInARow":"2"}',
+        );
+
+        self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
+    }
+
+    public function testAPollingPauseFileWithNegativeRejectionsInARowIsReadAsNoPollingPause(): void
+    {
+        $store = LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new RecordingLogger());
+        file_put_contents(
+            $this->pollingPauseFilePath(),
+            '{"sessionId":"session-1","recordedAt":1000,"until":61000,"pollFailed":true,"refusalStatus":401,'
+            . '"rejectionsInARow":-1}',
         );
 
         self::assertNull($store->pollingPause('https://sdk.example.com/server/polling/v1'));
@@ -685,7 +729,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
 
@@ -706,7 +751,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -733,7 +779,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
     }
@@ -752,7 +799,8 @@ final class LocalStoreTest extends TestCase
                         recordedAtEpochMilliseconds: 1_000,
                         untilEpochMilliseconds: 61_000,
                         pollFailed: false,
-                        refusalStatus: null,
+                        statusOfTheFailedPoll: null,
+                        rejectionsInARow: 0,
                     ),
                 );
 
@@ -766,7 +814,8 @@ final class LocalStoreTest extends TestCase
                 recordedAtEpochMilliseconds: 1_000,
                 untilEpochMilliseconds: 61_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
             $store->pollingPause('https://sdk.example.com/server/polling/v1'),
         );

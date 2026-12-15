@@ -26,6 +26,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   has more than 256 characters or whose traits are more than 64 KB of JSON. The config is still
   evaluated with the context, and the report counts an invalid context submission with the reason,
   as ConfigDirector counted it on arrival until now.
+- That server SDK release also keeps retrying after ConfigDirector rejects a poll or a streaming
+  connection, meaning it answers with a 4xx status other than 429 such as a 401 for a server SDK key
+  it does not accept or a 404, where the host stopped asking ConfigDirector for one hour and the
+  streaming process ended. The host now retries on a rejection schedule whose steps are 1, 2, 4, 8,
+  16 and 32 minutes, then 60 minutes every time, counted by the rejections in a row, and it starts
+  over at the first step once a poll is accepted or a streaming connection opens. Each wait is a
+  random length between half its step and the whole step, and a poll waits at least the polling
+  interval. Flags resolve with `PROVIDER_NOT_READY` until a retry is accepted, and a provider
+  created after that serves the configs' values, so an application recovers without a restart once
+  the cause is repaired.
+- That server SDK release also reports the first rejection in a row as before, with an error logged
+  when the provider is created, and the error now names the status and the next wait, for example
+  'Connection failed with status: 401 (Unauthorized). The client will try again in 5 minutes.',
+  where it said the error was unrecoverable and named one hour. Each later rejection in a row logs
+  one warning naming the next wait.
+- That server SDK release also pauses telemetry after a report that ConfigDirector rejects, meaning
+  it answers with a 4xx status other than 413 and 429, for the wait of the same schedule counted by
+  the rejected reports in a row, where it stopped telemetry for one hour. The telemetry the local
+  store holds is discarded, nothing is collected or sent during the pause, and the count starts over
+  once a report is accepted. Each rejected report logs one warning naming the pause, for example 'A
+  telemetry report was rejected with status 401. Telemetry is paused for 45 seconds.'
 
 ### Fixed
 

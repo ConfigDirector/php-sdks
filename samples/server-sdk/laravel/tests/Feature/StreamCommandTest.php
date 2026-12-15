@@ -156,21 +156,16 @@ final class StreamCommandTest extends TestCase
         self::assertSame('', file_get_contents($this->fileOfStandardError));
     }
 
-    public function testTheCommandExitsWithOneAndWritesTheRefusalOnceWhenTheKeyIsRefused(): void
+    public function testTheCommandWritesTheRejectionOfTheKeyOnce(): void
     {
         $this->server = ScriptedStreamServer::streaming([['status' => 401]]);
-
+        $nameOfTheError = (new \ReflectionClass(ConfigDirectorConnectionException::class))->getShortName();
         $command = $this->commandWith(['CONFIGDIRECTOR_SERVER_KEY' => self::SERVER_SDK_KEY]);
-        $exitCode = $command->exitCodeWithinTenSeconds();
+        $this->waitUntilTheStandardErrorHolds($nameOfTheError);
 
-        self::assertSame(1, $exitCode);
-        self::assertSame(
-            1,
-            substr_count(
-                (string) file_get_contents($this->fileOfStandardError),
-                (new \ReflectionClass(ConfigDirectorConnectionException::class))->getShortName(),
-            ),
-        );
+        $command->stop();
+
+        self::assertSame(1, substr_count((string) file_get_contents($this->fileOfStandardError), $nameOfTheError));
     }
 
     public function testTheCommandExitsWithOneInOfflineMode(): void
@@ -266,6 +261,17 @@ final class StreamCommandTest extends TestCase
         while ($this->payloadFileOfTheLocalStore() === null) {
             if (hrtime(true) > $deadline) {
                 self::fail('The local store held no payload within five seconds.');
+            }
+            usleep(5_000);
+        }
+    }
+
+    private function waitUntilTheStandardErrorHolds(string $text): void
+    {
+        $deadline = hrtime(true) + 10_000_000_000;
+        while (!str_contains((string) file_get_contents($this->fileOfStandardError), $text)) {
+            if (hrtime(true) > $deadline) {
+                self::fail("The standard error held no '{$text}' within ten seconds.");
             }
             usleep(5_000);
         }

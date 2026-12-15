@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Streaming;
 
+use ConfigDirector\Internal\Connection\RejectedAnswer;
 use ConfigDirector\Internal\Polling\RetryAfterHeader;
 use ConfigDirector\Internal\ServerSentEvents\EventStreamLimitExceeded;
 use ConfigDirector\Internal\ServerSentEvents\EventStreamParser;
@@ -58,13 +59,13 @@ final class StreamAnswer
         return $this->parser->lastEventId();
     }
 
-    public function endedBecause(string $cause, int $nowEpochMilliseconds): StreamEnd
+    public function endedBecause(string $cause, int $nowEpochMilliseconds): StreamEnd|RejectedAnswer
     {
         if ($this->statusOfTheAnswer === null) {
             return StreamEnd::unreachable($cause);
         }
         if (!$this->isOpen()) {
-            return StreamEnd::refused(
+            return StreamEnd::withStatus(
                 $this->statusOfTheAnswer,
                 $this->endpoint->refusalDetailIn($this->refusalBody),
                 $this->millisecondsNamedByRetryAfter($nowEpochMilliseconds),

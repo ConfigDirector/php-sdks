@@ -206,7 +206,7 @@ value returns that in-code default value with the reason `type-mismatch`.
 | `replaceValues($values)` | Replaces every stored value, and cancels a `holdInitialization()` or `failInitialization()` that is still waiting for its `initialize()`. Use it to reset a test client shared across tests. |
 | `holdInitialization()` | The next `initialize()` waits for the client's timeout and returns without values, as a production client does when ConfigDirector does not answer in time. |
 | `completeInitialization()` | Delivers the stored values to an initialization that was held, so the client is ready when the call returns. |
-| `failInitialization()` | The next `initialize()` fails as a refused server SDK key does: it returns at once without values, logs an error, and `connectionError` handlers run. |
+| `failInitialization()` | The next `initialize()` fails as a rejected server SDK key does: it returns at once without values, logs an error, and `connectionError` handlers run. |
 
 ### Tracked events
 

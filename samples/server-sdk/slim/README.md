@@ -154,7 +154,9 @@ ConfigDirector cannot be reached, leaves the client not ready, and every config 
 in-code default value this app passes in. That is the path a production app takes with a wrong
 key, so it is worth seeing: the app keeps serving, on the in-code default values you chose.
 
-With `fake-sample-key` ConfigDirector refuses the key. The request that asked logs that once at
-error level, and the SDK does not ask again for one hour: the requests that follow return at once
-with the in-code default values above. After you put a real key in `.env`, the next request asks
-ConfigDirector with that key, because each key has a local store of its own.
+With `fake-sample-key` ConfigDirector rejects the key. The request that asked logs that once at
+error level, and the requests that follow return at once with the in-code default values above
+while the host waits before asking again: one polling interval, 5 minutes, for the first retries,
+then growing waits of up to an hour. Each further rejection logs one warning. After you put a real
+key in `.env`, the next request asks ConfigDirector with that key, because each key has a local
+store of its own. Before version 0.2.0 of the SDK, the host did not ask again for one hour.

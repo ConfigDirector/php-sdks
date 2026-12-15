@@ -27,6 +27,27 @@ final class PhpProcess
         return proc_close($process);
     }
 
+    /**
+     * @param list<string> $arguments
+     */
+    public static function outputOfARunToItsEnd(string $script, array $arguments): string
+    {
+        $process = proc_open(
+            [PHP_BINARY, $script, self::autoloadFile(), ...$arguments],
+            [1 => ['pipe', 'w'], 2 => STDERR],
+            $pipes,
+        );
+        if ($process === false) {
+            throw new \RuntimeException("The PHP process for {$script} could not be started.");
+        }
+
+        $output = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        proc_close($process);
+
+        return $output;
+    }
+
     private static function autoloadFile(): string
     {
         $classLoaderFile = (new \ReflectionClass(ClassLoader::class))->getFileName();

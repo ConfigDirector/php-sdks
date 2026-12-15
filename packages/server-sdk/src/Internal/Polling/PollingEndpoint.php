@@ -6,6 +6,7 @@ namespace ConfigDirector\Internal\Polling;
 
 use ConfigDirector\Internal\Connection\JsonPostRequest;
 use ConfigDirector\Internal\Connection\RefusalDetail;
+use ConfigDirector\Internal\Connection\RejectedAnswer;
 use ConfigDirector\Internal\Connection\ServerSdkPayloadText;
 use ConfigDirector\Internal\Identity\SdkIdentity;
 use ConfigDirector\Internal\Identity\ServerSdkKey;
@@ -39,7 +40,7 @@ final readonly class PollingEndpoint
         string $sessionId,
         ?string $lastUpdateTimestamp,
         int $timeLimitMilliseconds,
-    ): PollAnswer {
+    ): PollAnswer|RejectedAnswer {
         $responseBody = '';
         $exceedsTheMaximum = false;
         $retryAfterHeader = null;
@@ -88,7 +89,7 @@ final readonly class PollingEndpoint
         return match ($status) {
             200 => self::answerHolding($responseBody),
             204 => PollAnswer::unchanged(),
-            default => PollAnswer::refused(
+            default => PollAnswer::withStatus(
                 $status,
                 RefusalDetail::in($responseBody, $this->serverSdkKey->text()),
                 $retryAfterHeader,

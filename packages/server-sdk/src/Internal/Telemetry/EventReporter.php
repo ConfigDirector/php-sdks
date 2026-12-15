@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Telemetry;
 
+use ConfigDirector\Internal\Connection\RejectionSchedule;
+use ConfigDirector\Internal\Connection\TelemetryPauseAfterARejectedReport;
 use ConfigDirector\Internal\LocalStore\ExclusiveTelemetryLock;
 use ConfigDirector\Internal\LocalStore\LocalStore;
 use ConfigDirector\Internal\LocalStore\SharedTelemetryLock;
@@ -14,14 +16,16 @@ use Psr\Log\LoggerInterface;
 
 final readonly class EventReporter
 {
-    private const int ONE_HOUR_MILLISECONDS = 3_600_000;
-
     private const int TIME_LIMIT_OF_THE_REPORTS_OF_ONE_SEND_MILLISECONDS = 5_000;
 
+    /**
+     * @param \Closure(): float $randomFraction
+     */
     public function __construct(
         private TelemetryEndpoint $endpoint,
         private int $eventQueueLimit,
         private Clock $clock,
+        private \Closure $randomFraction,
         private LoggerInterface $logger,
     ) {}
 
@@ -60,13 +64,16 @@ final readonly class EventReporter
             $millisecondsLeft = $timeLimitEndsAtMonotonicMilliseconds - $this->clock->monotonicMilliseconds();
             $answer = $this->endpoint->answerTo($boundedReport, max(1, $millisecondsLeft));
             $reportsNotYetAnswered = match ($answer->kind) {
-                ReportAnswerKind::Accepted => $this->reportsLeftAfterTheFirstWasAccepted($reportsNotYetAnswered),
-                ReportAnswerKind::Refused => $this->reportsLeftAfterDiscardingTheFirstRefusedBy(
+                ReportAnswerKind::Accepted => $this->reportsLeftAfterTheFirstWasAccepted(
+                    $reportsNotYetAnswered,
+                    $store,
+                ),
+                ReportAnswerKind::OtherErrorStatus => $this->reportsLeftAfterDiscardingTheFirstAnsweredWith(
                     $answer,
                     $reportsNotYetAnswered,
                     $store,
                 ),
-                ReportAnswerKind::RefusedUnrecoverably => $this->noReportsLeftAfterStoppingTelemetryForOneHour(
+                ReportAnswerKind::Rejected => $this->noReportsLeftAfterPausingTelemetryOnTheRejectionSchedule(
                     $answer,
                     $store,
                 ),
@@ -100,11 +107,24 @@ final readonly class EventReporter
      *
      * @return list<CollectedTelemetry>
      */
-    private function reportsLeftAfterTheFirstWasAccepted(array $reports): array
+    private function reportsLeftAfterTheFirstWasAccepted(array $reports, LocalStore $store): array
     {
         $this->logger->debug('[EventReporter] Telemetry report successfully sent.');
+        $this->endTheRunOfRejectedReports($store);
 
         return array_slice($reports, 1);
+    }
+
+    private function endTheRunOfRejectedReports(LocalStore $store): void
+    {
+        $store->whileHoldingTheTelemetryLockExclusive(function (ExclusiveTelemetryLock $telemetryLock): void {
+            $sendingPause = $telemetryLock->sendingPause($this->endpoint->url);
+            if ($sendingPause === null || $sendingPause->rejectedReportsInARow === 0) {
+                return;
+            }
+
+            $telemetryLock->recordSendingPause($this->endpoint->url, $sendingPause->withTheRunOfRejectedReportsEnded());
+        });
     }
 
     /**
@@ -112,15 +132,15 @@ final readonly class EventReporter
      *
      * @return list<CollectedTelemetry>
      */
-    private function reportsLeftAfterDiscardingTheFirstRefusedBy(
-        ReportAnswer $refusal,
+    private function reportsLeftAfterDiscardingTheFirstAnsweredWith(
+        ReportAnswer $answer,
         array $reports,
         LocalStore $store,
     ): array {
         $this->logger->warning(
             '[EventReporter] The telemetry endpoint responded with status {status}. The events in this report were '
             . 'discarded.',
-            ['status' => $refusal->status],
+            ['status' => $answer->status],
         );
         $this->countAsDropped([$reports[0]], $store);
 
@@ -149,28 +169,39 @@ final readonly class EventReporter
     /**
      * @return array{}
      */
-    private function noReportsLeftAfterStoppingTelemetryForOneHour(ReportAnswer $refusal, LocalStore $store): array
-    {
-        $this->logger->warning(
-            '[EventReporter] Received a fatal status response ({status}) from the telemetry endpoint. No more '
-            . 'telemetry data will be sent for one hour.',
-            ['status' => $refusal->status],
-        );
+    private function noReportsLeftAfterPausingTelemetryOnTheRejectionSchedule(
+        ReportAnswer $rejection,
+        LocalStore $store,
+    ): array {
+        $pause = $store->whileHoldingTheTelemetryLockExclusive(
+            function (ExclusiveTelemetryLock $telemetryLock) use ($rejection): TelemetryPauseAfterARejectedReport {
+                $pause = RejectionSchedule::telemetryPauseAfterARejectedReport(
+                    $telemetryLock->sendingPause($this->endpoint->url)->rejectedReportsInARow ?? 0,
+                    ($this->randomFraction)(),
+                );
+                $now = $this->clock->epochMilliseconds();
+                $telemetryLock->recordSendingPause(
+                    $this->endpoint->url,
+                    new TelemetrySendingPause(
+                        recordedAtEpochMilliseconds: $now,
+                        untilEpochMilliseconds: $now + $pause->pauseMilliseconds,
+                        rejectionStatus: $rejection->status,
+                        rejectedReportsInARow: $pause->rejectedReportsInARow,
+                    ),
+                );
+                $telemetryLock->discardStoredTelemetry();
 
-        $store->whileHoldingTheTelemetryLockExclusive(function (ExclusiveTelemetryLock $telemetryLock) use (
-            $refusal,
-        ): void {
-            $now = $this->clock->epochMilliseconds();
-            $telemetryLock->recordSendingPause(
-                $this->endpoint->url,
-                new TelemetrySendingPause(
-                    recordedAtEpochMilliseconds: $now,
-                    untilEpochMilliseconds: $now + self::ONE_HOUR_MILLISECONDS,
-                    refusalStatus: $refusal->status,
-                ),
-            );
-            $telemetryLock->discardStoredTelemetry();
-        });
+                return $pause;
+            },
+        );
+        if ($pause === null) {
+            return [];
+        }
+
+        $this->logger->warning(
+            '[EventReporter] A telemetry report was rejected with status {status}. Telemetry is paused for {pause}.',
+            ['status' => $rejection->status, 'pause' => RejectionSchedule::waitInWords($pause->pauseMilliseconds)],
+        );
 
         return [];
     }

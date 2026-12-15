@@ -18,6 +18,18 @@ final class PollingRequestsTest extends TestCase
 {
     private const int NOVEMBER_12_2026_AT_NOON = 1_794_484_800_000;
 
+    private const array PAYLOAD_OF_ONE_CONFIG = [
+        'configs' => [
+            'page-size' => [
+                'id' => '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+                'key' => 'page-size',
+                'type' => 'integer',
+                'target' => ['rules' => [], 'defaultValue' => '25', 'defaultValueId' => 'value-25'],
+            ],
+        ],
+        'kind' => 'full',
+    ];
+
     private string $storagePath;
 
     private ?ScriptedSdkServer $server = null;
@@ -210,7 +222,7 @@ final class PollingRequestsTest extends TestCase
         );
     }
 
-    public function testARequestWhosePollIsRefusedWith401LogsOneErrorAndCallsItsConnectionErrorHandler(): void
+    public function testARequestWhosePollIsRejectedWith401LogsOneErrorAndCallsItsConnectionErrorHandler(): void
     {
         $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
 
@@ -219,7 +231,7 @@ final class PollingRequestsTest extends TestCase
         self::assertSame("error-logged 401\nconnection-error 401\nnot-ready\n", $output);
     }
 
-    public function testARequestThatEndsOnARefusedPollCallsItsConnectionErrorHandlerAfterItsOutput(): void
+    public function testARequestThatEndsOnARejectedPollCallsItsConnectionErrorHandlerAfterItsOutput(): void
     {
         $this->serverAnswering([
             ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
@@ -232,32 +244,115 @@ final class PollingRequestsTest extends TestCase
         self::assertSame("ready\nerror-logged 401\nconnection-error 401\n", $output);
     }
 
-    public function testAfterA401NoProcessOfTheHostPollsBeforeOneHourHasPassed(): void
+    public function testARequestWhosePollIsRejectedWith401IsNotReadyAndServesTheInCodeDefaultValue(): void
+    {
+        $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
+
+        $output = $this->outputOfARequestReadingAt(self::NOVEMBER_12_2026_AT_NOON, 'page-size');
+
+        self::assertSame("error-logged 401\nconnection-error 401\nnot-ready\npage-size 0\n", $output);
+    }
+
+    public function testAfterA401TheFirstRequestAfterTheWaitWhosePollIsAcceptedIsReadyAndServesTheValues(): void
     {
         $server = $this->serverAnswering([
             ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 200, 'body' => self::PAYLOAD_OF_ONE_CONFIG],
+        ]);
+        $this->outputOfARequestReadingAt(self::NOVEMBER_12_2026_AT_NOON, 'page-size');
+
+        $output = $this->outputOfARequestReadingAt(self::NOVEMBER_12_2026_AT_NOON + 60_000, 'page-size');
+
+        self::assertSame("ready\npage-size 25\n", $output);
+        self::assertCount(2, $server->requestsReceived());
+    }
+
+    public function testAfterA404NoProcessOfTheHostPollsBeforeThePollingIntervalHasPassed(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
             ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
         ]);
         $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON);
 
-        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 3_599_999);
+        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 59_999);
 
         self::assertSame("not-ready\n", $output);
         self::assertCount(1, $server->requestsReceived());
     }
 
-    public function testAfterA401TheFirstRequestAfterOneHourPollsAgain(): void
+    public function testAfterA404TheFirstRequestAfterThePollingIntervalPollsAgainAndIsReady(): void
     {
         $server = $this->serverAnswering([
-            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 404, 'body' => 'Not Found'],
             ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
         ]);
         $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON);
 
-        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 3_600_000);
+        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 60_000);
 
         self::assertSame("ready\n", $output);
         self::assertCount(2, $server->requestsReceived());
+    }
+
+    public function testARequestWhosePollIsRejectedAgainAfterTheRequestOfTheFirstRejectionLogsOneWarningAndCallsNoHandler(): void
+    {
+        $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 404, 'body' => 'Not Found'],
+        ]);
+        $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON);
+
+        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 60_000);
+
+        self::assertSame("warning-logged 404\nnot-ready\n", $output);
+    }
+
+    public function testARequestKilledDuringItsPollLeavesTheNextRejectionAsALaterRejectionOfTheRun(): void
+    {
+        $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 404, 'body' => 'Not Found', 'delayMilliseconds' => 500],
+            ['status' => 404, 'body' => 'Not Found'],
+        ]);
+        $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON);
+        $this->killARequestDuringItsPollAt(self::NOVEMBER_12_2026_AT_NOON + 60_000, pollsReceivedOnceItPolls: 2);
+
+        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 120_000);
+
+        self::assertSame("warning-logged 404\nnot-ready\n", $output);
+    }
+
+    public function testAfterTwoRejectionsInARowFromTwoRequestsNoProcessOfTheHostPollsBeforeTheSecondWaitHasPassed(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+        ]);
+        $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON);
+        $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 60_000);
+
+        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 60_000 + 119_998);
+
+        self::assertSame("not-ready\n", $output);
+        self::assertCount(2, $server->requestsReceived());
+    }
+
+    public function testAfterTwoRejectionsInARowFromTwoRequestsTheFirstRequestAfterTheSecondWaitIsReady(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+        ]);
+        $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON);
+        $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 60_000);
+
+        $output = $this->outputOfARequestAt(self::NOVEMBER_12_2026_AT_NOON + 60_000 + 119_999);
+
+        self::assertSame("ready\n", $output);
+        self::assertCount(3, $server->requestsReceived());
     }
 
     public function testAfterA429WithARetryAfterOfTwoMinutesNoProcessOfTheHostPollsBeforeTwoMinutesHavePassed(): void
@@ -316,8 +411,16 @@ final class PollingRequestsTest extends TestCase
         return $this->requestAt($nowEpochMilliseconds, '')->finished()->output;
     }
 
-    private function requestAt(int $nowEpochMilliseconds, string $fileAwaitedBeforeEnding): PhpProcess
+    private function outputOfARequestReadingAt(int $nowEpochMilliseconds, string $configKey): string
     {
+        return $this->requestAt($nowEpochMilliseconds, '', $configKey)->finished()->output;
+    }
+
+    private function requestAt(
+        int $nowEpochMilliseconds,
+        string $fileAwaitedBeforeEnding,
+        string $configKeyRead = '',
+    ): PhpProcess {
         return PhpProcess::running(
             __DIR__ . '/Processes/serve-a-request.php',
             [
@@ -325,6 +428,7 @@ final class PollingRequestsTest extends TestCase
                 $this->server->url ?? '',
                 (string) $nowEpochMilliseconds,
                 $fileAwaitedBeforeEnding,
+                $configKeyRead,
             ],
         );
     }

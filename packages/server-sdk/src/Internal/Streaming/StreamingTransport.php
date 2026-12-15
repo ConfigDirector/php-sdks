@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Streaming;
 
-use ConfigDirector\ConfigDirectorConnectionException;
+use ConfigDirector\Internal\Connection\RejectedAnswer;
+use ConfigDirector\Internal\Connection\RejectionSchedule;
+use ConfigDirector\Internal\Connection\RetryOfARejectedRequestKind;
 use ConfigDirector\Internal\Connection\ServerSdkPayloadText;
 use ConfigDirector\Internal\Identity\SessionId;
 use ConfigDirector\Internal\Time\Clock;
@@ -39,6 +41,8 @@ final class StreamingTransport
 
     private int $attempt = 0;
 
+    private int $rejectionsInARow = 0;
+
     private string $lastEventId = '';
 
     private bool $isOpen = false;
@@ -59,9 +63,6 @@ final class StreamingTransport
         $this->connectionDueAtMonotonicMilliseconds = $clock->monotonicMilliseconds();
     }
 
-    /**
-     * @throws ConfigDirectorConnectionException
-     */
     public function advance(): void
     {
         $this->connectWhenDue();
@@ -111,9 +112,6 @@ final class StreamingTransport
         curl_multi_add_handle($this->transfers, $this->connection->request);
     }
 
-    /**
-     * @throws ConfigDirectorConnectionException
-     */
     private function takeInWhatTheStreamReceived(): void
     {
         if ($this->connection === null) {
@@ -125,6 +123,7 @@ final class StreamingTransport
         $now = $this->clock->monotonicMilliseconds();
         if ($answer->isOpen() && !$this->isOpen) {
             $this->isOpen = true;
+            $this->rejectionsInARow = 0;
             $this->bytesLastArrivedAtMonotonicMilliseconds = $now;
             $this->heartbeatDueAtMonotonicMilliseconds = $now + self::MILLISECONDS_BETWEEN_HEARTBEATS;
             $this->logger->debug('[StreamingTransport] Connected');
@@ -161,9 +160,6 @@ final class StreamingTransport
         }
     }
 
-    /**
-     * @throws ConfigDirectorConnectionException
-     */
     private function endTheRequestsThatFinished(): void
     {
         while (($finishedTransfer = curl_multi_info_read($this->transfers)) !== false) {
@@ -184,9 +180,6 @@ final class StreamingTransport
         }
     }
 
-    /**
-     * @throws ConfigDirectorConnectionException
-     */
     private function endAStreamThatIsSilentForTooLong(): void
     {
         if ($this->connection === null) {
@@ -213,38 +206,57 @@ final class StreamingTransport
         }
     }
 
-    /**
-     * @throws ConfigDirectorConnectionException
-     */
-    private function endTheStream(StreamConnection $connection, StreamEnd $streamEnd): void
+    private function endTheStream(StreamConnection $connection, StreamEnd|RejectedAnswer $streamEnd): void
     {
-        $this->lastEventId = match ($streamEnd->kind) {
-            StreamEndKind::PayloadNotStored => '',
+        $lastEventIdOfTheStream = $connection->answer->lastEventId();
+        $this->closeTheStreamOf($connection);
+        if ($streamEnd instanceof RejectedAnswer) {
+            $this->reconnectOnTheRejectionScheduleAfter($streamEnd, $lastEventIdOfTheStream);
+
+            return;
+        }
+
+        match ($streamEnd->kind) {
+            StreamEndKind::Dropped => $this->reconnectAfterTheBackoffOf($streamEnd, 1, $lastEventIdOfTheStream),
             StreamEndKind::Unreachable,
             StreamEndKind::Throttled,
-            StreamEndKind::RefusedUnrecoverably,
-            StreamEndKind::Refused,
-            StreamEndKind::Dropped => $connection->answer->lastEventId(),
-        };
-        $this->closeTheStreamOf($connection);
-        $this->logger->debug('[StreamingTransport] Disconnected', ['cause' => $streamEnd->cause]);
-
-        $this->attempt = match ($streamEnd->kind) {
-            StreamEndKind::RefusedUnrecoverably => throw new ConfigDirectorConnectionException(
-                sprintf(
-                    'Connection failed with status: %d%s. This is an unrecoverable error, will not attempt to '
-                    . 'reconnect.',
-                    $streamEnd->status,
-                    $streamEnd->cause === '' ? '' : " ({$streamEnd->cause})",
-                ),
-                $streamEnd->status,
+            StreamEndKind::OtherErrorStatus => $this->reconnectAfterTheBackoffOf(
+                $streamEnd,
+                $this->attempt + 1,
+                $lastEventIdOfTheStream,
             ),
-            StreamEndKind::Dropped => 1,
-            StreamEndKind::Unreachable => $this->attempt + 1,
-            StreamEndKind::Throttled => $this->attempt + 1,
-            StreamEndKind::Refused => $this->attempt + 1,
-            StreamEndKind::PayloadNotStored => $this->attempt + 1,
+            StreamEndKind::PayloadNotStored => $this->reconnectAfterTheBackoffOf($streamEnd, $this->attempt + 1, ''),
         };
+    }
+
+    private function reconnectOnTheRejectionScheduleAfter(
+        RejectedAnswer $rejection,
+        string $lastEventIdOfTheStream,
+    ): void {
+        $this->logger->debug('[StreamingTransport] Disconnected', ['cause' => $rejection->serverAnswer]);
+        $this->lastEventId = $lastEventIdOfTheStream;
+        $this->attempt++;
+        $retry = RejectionSchedule::retryOfARejectedConnection($this->rejectionsInARow, ($this->randomFraction)());
+        $this->rejectionsInARow = $retry->rejectionsInARow;
+        $this->connectionDueAtMonotonicMilliseconds = $this->clock->monotonicMilliseconds() + $retry->waitMilliseconds;
+        match ($retry->kind) {
+            RetryOfARejectedRequestKind::RejectionReportedInFull => $this->logger->error(
+                '[StreamingTransport] The connection was rejected.',
+                ['exception' => RejectionSchedule::errorOfTheFirstRejection($rejection, $retry->waitMilliseconds)],
+            ),
+            RetryOfARejectedRequestKind::RejectionLoggedAsAWarning => $this->logger->warning(
+                '[StreamingTransport] '
+                    . RejectionSchedule::warningOfALaterRejection($rejection, $retry->waitMilliseconds),
+                ['status' => $rejection->status, 'wait' => RejectionSchedule::waitInWords($retry->waitMilliseconds)],
+            ),
+        };
+    }
+
+    private function reconnectAfterTheBackoffOf(StreamEnd $streamEnd, int $attempt, string $lastEventId): void
+    {
+        $this->logger->debug('[StreamingTransport] Disconnected', ['cause' => $streamEnd->cause]);
+        $this->lastEventId = $lastEventId;
+        $this->attempt = $attempt;
         $delayMilliseconds = ReconnectionDelay::millisecondsBeforeAttempt(
             $this->attempt,
             $streamEnd->millisecondsTheServerAskedToWait,

@@ -169,13 +169,16 @@ final class StreamingCommandTest extends TestCase
         self::assertSame([], $server->requestsReceived());
     }
 
-    public function testTheCommandExitsWithOneWhenTheKeyIsRefused(): void
+    #[RequiresPhpExtension('pcntl')]
+    public function testTheCommandKeepsRunningAfterTheKeyIsRejectedAndExitsWithZeroAfterSigterm(): void
     {
         $this->server = ScriptedStreamServer::streaming([['status' => 401, 'body' => 'Unauthorized']]);
+        $command = $this->commandWith(['CONFIGDIRECTOR_SERVER_KEY' => 'server-sdk-key']);
+        $this->waitUntilTheStandardErrorHolds('The connection was rejected.');
 
-        $finishedCommand = $this->commandWith(['CONFIGDIRECTOR_SERVER_KEY' => 'server-sdk-key'])->finished();
+        $command->signal(SIGTERM);
 
-        self::assertSame(1, $finishedCommand->exitCode);
+        self::assertSame(0, $command->finished()->exitCode);
     }
 
     #[RequiresPhpExtension('pcntl')]
@@ -227,6 +230,17 @@ final class StreamingCommandTest extends TestCase
             ],
             fileForStandardError: $this->fileOfStandardError,
         );
+    }
+
+    private function waitUntilTheStandardErrorHolds(string $text): void
+    {
+        $deadline = hrtime(true) + 5_000_000_000;
+        while (!str_contains((string) file_get_contents($this->fileOfStandardError), $text)) {
+            if (hrtime(true) > $deadline) {
+                self::fail("The standard error held no '{$text}' within five seconds.");
+            }
+            usleep(5_000);
+        }
     }
 
     private function waitUntilTheLocalStoreOfTheKeyHoldsAPayload(string $serverSdkKey): void

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Telemetry;
 
+use ConfigDirector\Internal\Connection\RejectionSchedule;
+
 final readonly class ReportAnswer
 {
     private const int REPORT_TOO_LARGE_STATUS = 413;
-
-    private const int TOO_MANY_REQUESTS_STATUS = 429;
 
     private function __construct(
         public ReportAnswerKind $kind,
@@ -20,10 +20,9 @@ final readonly class ReportAnswer
     {
         $kind = match (true) {
             $status >= 200 && $status < 300 => ReportAnswerKind::Accepted,
-            $status === self::REPORT_TOO_LARGE_STATUS => ReportAnswerKind::Refused,
-            $status === self::TOO_MANY_REQUESTS_STATUS => ReportAnswerKind::Refused,
-            $status >= 400 && $status < 500 => ReportAnswerKind::RefusedUnrecoverably,
-            default => ReportAnswerKind::Refused,
+            $status === self::REPORT_TOO_LARGE_STATUS => ReportAnswerKind::OtherErrorStatus,
+            RejectionSchedule::isRejectionStatus($status) => ReportAnswerKind::Rejected,
+            default => ReportAnswerKind::OtherErrorStatus,
         };
 
         return new self($kind, status: $status);

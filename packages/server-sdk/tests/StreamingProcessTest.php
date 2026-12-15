@@ -7,6 +7,7 @@ namespace ConfigDirector\Tests;
 use ConfigDirector\ConfigDirector;
 use ConfigDirector\ConfigDirectorConnectionException;
 use ConfigDirector\ConnectionOptions;
+use ConfigDirector\Internal\LocalStore\LocalStore;
 use ConfigDirector\Tests\Support\FinishedPhpProcess;
 use ConfigDirector\Tests\Support\PhpProcess;
 use ConfigDirector\Tests\Support\ScriptedStreamServer;
@@ -152,17 +153,50 @@ final class StreamingProcessTest extends TestCase
         self::assertNotSame($firstStreamRequest['body']['sessionId'], $secondStreamRequest['body']['sessionId']);
     }
 
-    public function testAStreamRefusedWithA401MakesRunThrowAfterOneErrorAndIsNotOpenedAgain(): void
+    #[RequiresPhpExtension('pcntl')]
+    public function testAStreamRejectedWithA401LogsOneErrorAndTheStreamingProcessKeepsRunningUntilSigterm(): void
     {
         $server = $this->serverStreaming([['status' => 401, 'body' => 'Unauthorized']]);
+        $streamingProcess = $this->startAStreamingProcess();
+        $linesUntilTheRejection = [$streamingProcess->nextLineOfOutput(), $streamingProcess->nextLineOfOutput()];
 
-        $output = $this->finishedStreamingProcess($this->startAStreamingProcess())->output;
+        $streamingProcess->signal(SIGTERM);
+        $finishedProcess = $this->finishedStreamingProcess($streamingProcess);
 
-        self::assertSame(
-            ['info-logged', 'error-logged', 'run-threw-connection-exception 401'],
-            self::linesOf($output),
-        );
+        self::assertSame(['info-logged', 'error-logged'], $linesUntilTheRejection);
+        self::assertSame(['info-logged', 'run-returned'], self::linesOf($finishedProcess->output));
+        self::assertSame(0, $finishedProcess->exitCode);
         self::assertCount(1, $server->requestsReceivedAt('/server/sse/v1'));
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    public function testAStreamRejectedWithA401AndThenAcceptedIsOpenedOnTheRetryAndItsValuesAreStoredWhileRunKeepsRunning(): void
+    {
+        $server = $this->serverStreaming([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['chunks' => [ScriptedStreamServer::eventCarrying(self::fullPayloadOf(self::PAGE_SIZE_OF_25))]],
+        ]);
+        $streamingProcess = PhpProcess::running(
+            __DIR__ . '/Processes/run-a-streaming-process-on-an-accelerated-clock.php',
+            [$this->storagePath, $server->url, '100'],
+        );
+        $this->streamingProcesses[] = $streamingProcess;
+        $linesUntilTheRejection = [$streamingProcess->nextLineOfOutput(), $streamingProcess->nextLineOfOutput()];
+        $this->waitUntilTheLocalStoreHoldsAPayload();
+
+        $streamingProcess->signal(SIGTERM);
+        $finishedProcess = $this->finishedStreamingProcess($streamingProcess);
+
+        self::assertSame(['info-logged', 'error-logged'], $linesUntilTheRejection);
+        self::assertSame(
+            self::fullPayloadOf(self::PAGE_SIZE_OF_25)['configs'],
+            LocalStore::ofServerSdkKey('server-sdk-key', $this->storagePath, new NullLogger())
+                ->storedPayload()
+                ?->payload['configs'],
+        );
+        self::assertGreaterThanOrEqual(2, count($server->requestsReceivedAt('/server/sse/v1')));
+        self::assertSame('run-returned', array_slice(self::linesOf($finishedProcess->output), -1)[0] ?? null);
+        self::assertSame(0, $finishedProcess->exitCode);
     }
 
     public function testASecondStreamingProcessOnTheSameLocalStoreThrowsAfterOneErrorAndTheFirstKeepsRunning(): void
@@ -341,6 +375,7 @@ final class StreamingProcessTest extends TestCase
     }
 
     #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
     public function testRunPutsBackTheSignalHandlersThatWereThereBeforeIt(): void
     {
         $server = $this->serverStreaming([['status' => 401, 'body' => 'Unauthorized']]);
@@ -351,14 +386,18 @@ final class StreamingProcessTest extends TestCase
             connection: new ConnectionOptions(url: $server->url, storagePath: $this->storagePath),
             logger: new NullLogger(),
         );
+        pcntl_signal(SIGALRM, static function (): void {
+            posix_kill(posix_getpid(), SIGTERM);
+        });
 
         try {
+            pcntl_alarm(1);
             $streamingProcess->run();
-            self::fail('A refused server SDK key did not make run() throw.');
-        } catch (ConfigDirectorConnectionException) {
             $sigtermHandlerAfterTheRun = pcntl_signal_get_handler(SIGTERM);
             $sigintHandlerAfterTheRun = pcntl_signal_get_handler(SIGINT);
         } finally {
+            pcntl_alarm(0);
+            pcntl_signal(SIGALRM, SIG_DFL);
             pcntl_signal(SIGTERM, SIG_DFL);
         }
 

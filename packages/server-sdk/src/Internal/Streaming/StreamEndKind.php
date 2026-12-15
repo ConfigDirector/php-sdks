@@ -8,8 +8,7 @@ enum StreamEndKind
 {
     case Unreachable;
     case Throttled;
-    case RefusedUnrecoverably;
-    case Refused;
+    case OtherErrorStatus;
     case Dropped;
     case PayloadNotStored;
 }

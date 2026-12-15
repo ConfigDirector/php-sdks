@@ -492,7 +492,8 @@ final class ClientInALongRunningProcessTest extends TestCase
             clientLifetime: new ClientLifetime($this->clock, self::FLUSH_INTERVAL_MILLISECONDS),
             clock: $this->clock,
             logger: $logger,
-            reportUnrecoverableError: static function (): void {},
+            randomFraction: static fn(): float => 0.0,
+            reportRejectedPoll: static function (): void {},
             reportPayloadReceivedByAPoll: static function (): void {},
         );
         $client = new DefaultConfigDirectorClient(

@@ -31,6 +31,8 @@ final class PollingTransportTest extends TestCase
 {
     private const int NOVEMBER_12_2026_AT_NOON = 1_794_484_800_000;
 
+    private const float RANDOM_FRACTION_OF_THE_LONGEST_WAIT = 1 - PHP_FLOAT_EPSILON;
+
     private const string FOLDER_NAME_OF_SERVER_SDK_KEY
         = '99e826be50488bb9003379140b4378b7493a1f849da2b2422a755a7e89616fe08a37ed842c39f38a236e15eefba041de';
 
@@ -41,10 +43,12 @@ final class PollingTransportTest extends TestCase
     private SettableClock $clock;
 
     /** @var list<ConfigDirectorConnectionException> */
-    private array $unrecoverableErrorsReported = [];
+    private array $rejectionsReported = [];
 
     /** @var list<bool> */
     private array $refreshLockWasFreeWhileReporting = [];
+
+    private float $randomFraction = 0.0;
 
     /** @var list<array<array-key, mixed>> */
     private array $payloadsReportedAfterAPoll = [];
@@ -825,15 +829,15 @@ final class PollingTransportTest extends TestCase
         self::assertSame(401, $this->statusOfTheOneErrorLogged());
     }
 
-    public function testA401IsReportedAsAnUnrecoverableErrorWithItsStatus(): void
+    public function testTheFirstRejectedPollIsReportedWithItsStatus(): void
     {
         $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
         $transport = $this->transportPolling($server);
 
         $transport->storedPayloadForInitialization();
 
-        self::assertCount(1, $this->unrecoverableErrorsReported);
-        self::assertSame(401, $this->unrecoverableErrorsReported[0]->status);
+        self::assertCount(1, $this->rejectionsReported);
+        self::assertSame(401, $this->rejectionsReported[0]->status);
     }
 
     public function testTheErrorOfA401CarriesWhatTheServerAnsweredWithoutTheServerSdkKey(): void
@@ -843,12 +847,29 @@ final class PollingTransportTest extends TestCase
 
         $transport->storedPayloadForInitialization();
 
-        $message = $this->unrecoverableErrorsReported[0]->getMessage();
+        $message = $this->rejectionsReported[0]->getMessage();
         self::assertStringContainsString('is not valid', $message);
         self::assertStringNotContainsString('server-sdk-key', $message);
     }
 
-    public function testAfterA401NoRequestPollsBeforeOneHourHasPassed(): void
+    public function testTheFirstRejectedPollLogsOneErrorNamingTheWaitBeforeTheNextPoll(): void
+    {
+        $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
+        $transport = $this->transportPolling($server);
+
+        $transport->storedPayloadForInitialization();
+
+        $errorContexts = $this->logger->contextsLoggedAt(LogLevel::ERROR);
+        self::assertCount(1, $errorContexts);
+        $exception = $errorContexts[0]['exception'] ?? null;
+        self::assertInstanceOf(ConfigDirectorConnectionException::class, $exception);
+        self::assertSame(
+            'Connection failed with status: 401 (Unauthorized). The client will try again in 1 minute.',
+            $exception->getMessage(),
+        );
+    }
+
+    public function testAfterA401NoRequestPollsBeforeThePollingIntervalHasPassed(): void
     {
         $server = $this->serverAnswering([
             ['status' => 401, 'body' => 'Unauthorized'],
@@ -856,14 +877,14 @@ final class PollingTransportTest extends TestCase
         ]);
         $this->transportPolling($server)->storedPayloadForInitialization();
 
-        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 3_599_999;
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 59_999;
         $storedPayload = $this->transportPolling($server)->storedPayloadForInitialization();
 
         self::assertSame(UndeliveredPayload::FailedPollOnRecord, $storedPayload);
         self::assertCount(1, $server->requestsReceived());
     }
 
-    public function testAfterA401TheFirstRequestAfterOneHourPollsAgain(): void
+    public function testAfterA401TheFirstRequestAfterThePollingIntervalPollsAgainAndReceivesTheValues(): void
     {
         $server = $this->serverAnswering([
             ['status' => 401, 'body' => 'Unauthorized'],
@@ -871,7 +892,7 @@ final class PollingTransportTest extends TestCase
         ]);
         $this->transportPolling($server)->storedPayloadForInitialization();
 
-        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 3_600_000;
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
         $storedPayload = $this->transportPolling($server)->storedPayloadForInitialization();
 
         self::assertSame(
@@ -881,13 +902,220 @@ final class PollingTransportTest extends TestCase
         self::assertCount(2, $server->requestsReceived());
     }
 
+    public function testAfterA404UnderAPollingIntervalOfFiveMinutesNoRequestPollsBeforeFiveMinutesHavePassed(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+        ]);
+        $this->randomFraction = self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT;
+        $this->transportPolling($server, configuredIntervalSeconds: 300)->storedPayloadForInitialization();
+
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 299_999;
+        $this->transportPolling($server, configuredIntervalSeconds: 300)->storedPayloadForInitialization();
+
+        self::assertCount(1, $server->requestsReceived());
+    }
+
+    public function testAfterA404UnderAPollingIntervalOfFiveMinutesTheFirstRequestAfterFiveMinutesServesTheNewValues(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => ['flag' => ['value' => 'served']]]],
+        ]);
+        $this->randomFraction = self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT;
+        $this->transportPolling($server, configuredIntervalSeconds: 300)->storedPayloadForInitialization();
+
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 300_000;
+        $storedPayload = $this->transportPolling($server, configuredIntervalSeconds: 300)
+            ->storedPayloadForInitialization();
+
+        self::assertSame(
+            ['kind' => 'full', 'configs' => ['flag' => ['value' => 'served']]],
+            self::payloadOf($storedPayload),
+        );
+    }
+
+    public function testAfterTheSecondRejectedPollInARowNoRequestPollsBeforeItsWaitOfUpToTwoMinutesHasPassed(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+        ]);
+        $this->randomFraction = self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000 + 119_998;
+        $storedPayload = $this->transportPolling($server)->storedPayloadForInitialization();
+
+        self::assertSame(UndeliveredPayload::FailedPollOnRecord, $storedPayload);
+        self::assertCount(2, $server->requestsReceived());
+    }
+
+    public function testAfterTheSecondRejectedPollInARowTheFirstRequestAfterItsWaitServesTheNewValues(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 404, 'body' => 'Not Found'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => ['flag' => ['value' => 'served']]]],
+        ]);
+        $this->randomFraction = self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000 + 119_999;
+        $storedPayload = $this->transportPolling($server)->storedPayloadForInitialization();
+
+        self::assertSame(
+            ['kind' => 'full', 'configs' => ['flag' => ['value' => 'served']]],
+            self::payloadOf($storedPayload),
+        );
+    }
+
+    public function testALaterRejectedPollOfARunLogsOneWarningNamingTheStatusAndTheWait(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 401, 'body' => 'Unauthorized'],
+        ]);
+        $this->randomFraction = self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+
+        $this->transportPolling($server)->storedPayloadForInitialization();
+
+        $warningContexts = $this->logger->contextsLoggedAt(LogLevel::WARNING);
+        self::assertCount(1, $warningContexts);
+        self::assertSame(401, $warningContexts[0]['status'] ?? null);
+        self::assertSame('2 minutes', $warningContexts[0]['wait'] ?? null);
+        self::assertSame(
+            [
+                '[PollingTransport] Connection failed with status: 401 (Unauthorized) again. The client will try '
+                . 'again in 2 minutes.',
+            ],
+            $this->logger->messagesLoggedAt(LogLevel::WARNING),
+        );
+    }
+
+    public function testALaterRejectedPollOfARunIsNotReportedAndLogsNoError(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 401, 'body' => 'Unauthorized'],
+        ]);
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+
+        $this->transportPolling($server)->storedPayloadForInitialization();
+
+        self::assertCount(1, $this->rejectionsReported);
+        self::assertCount(1, $this->logger->contextsLoggedAt(LogLevel::ERROR));
+    }
+
+    public function testA503BetweenTwoRejectedPollsLeavesTheSecondAsALaterRejectionOfTheRun(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 503],
+            ['status' => 401, 'body' => 'Unauthorized'],
+        ]);
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 120_000;
+
+        $this->transportPolling($server)->storedPayloadForInitialization();
+
+        self::assertCount(3, $server->requestsReceived());
+        self::assertCount(1, $this->rejectionsReported);
+        self::assertCount(1, $this->logger->contextsLoggedAt(LogLevel::WARNING));
+    }
+
+    public function testAPollRejectedAfterAnAcceptedPollIsReportedInFullAgain(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+            ['status' => 401, 'body' => 'Unauthorized'],
+        ]);
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 120_000;
+        $transport = $this->transportPolling($server);
+        $transport->storedPayloadForInitialization();
+
+        $transport->close();
+
+        self::assertCount(3, $server->requestsReceived());
+        self::assertCount(2, $this->rejectionsReported);
+        self::assertSame([], $this->logger->contextsLoggedAt(LogLevel::WARNING));
+    }
+
+    public function testAPollRejectedAfterAPollAnsweredThatNothingChangedIsReportedInFullAgain(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 204],
+            ['status' => 401, 'body' => 'Unauthorized'],
+        ]);
+        $this->storePayload(['kind' => 'full', 'configs' => []], self::NOVEMBER_12_2026_AT_NOON - 60_000);
+        $transport = $this->transportPolling($server);
+        $transport->storedPayloadForInitialization();
+        $transport->close();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+        $transport = $this->transportPolling($server);
+        $transport->storedPayloadForInitialization();
+        $transport->close();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 120_000;
+        $transport = $this->transportPolling($server);
+        $transport->storedPayloadForInitialization();
+
+        $transport->close();
+
+        self::assertCount(3, $server->requestsReceived());
+        self::assertCount(2, $this->rejectionsReported);
+    }
+
+    public function testAPollRejectedAfterAnAcceptedPollWaitsTheFirstStepAgain(): void
+    {
+        $server = $this->serverAnswering([
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+            ['status' => 401, 'body' => 'Unauthorized'],
+            ['status' => 200, 'body' => ['kind' => 'full', 'configs' => []]],
+        ]);
+        $this->randomFraction = self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 60_000;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 180_000;
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 240_000;
+        $transport = $this->transportPolling($server);
+        $transport->storedPayloadForInitialization();
+        $transport->close();
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 300_000;
+        $transport = $this->transportPolling($server);
+        $transport->storedPayloadForInitialization();
+
+        $transport->close();
+
+        self::assertCount(5, $server->requestsReceived());
+    }
+
     public function testAfterA404ARequestThatPollsAnotherUrlPollsAtOnce(): void
     {
-        $refusingServer = $this->serverAnswering([['status' => 404, 'body' => 'Not Found']]);
+        $rejectingServer = $this->serverAnswering([['status' => 404, 'body' => 'Not Found']]);
         $correctedServer = $this->serverAnswering([
             ['status' => 200, 'body' => ['kind' => 'full', 'configs' => ['flag' => ['value' => 'served']]]],
         ]);
-        $this->transportPolling($refusingServer)->storedPayloadForInitialization();
+        $this->transportPolling($rejectingServer)->storedPayloadForInitialization();
 
         $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 1_000;
         $storedPayload = $this->transportPolling($correctedServer)->storedPayloadForInitialization();
@@ -899,17 +1127,17 @@ final class PollingTransportTest extends TestCase
         self::assertCount(1, $correctedServer->requestsReceived());
     }
 
-    public function testA503IsNotReportedAsAnUnrecoverableError(): void
+    public function testA503IsNotReportedAsARejection(): void
     {
         $server = $this->serverAnswering([['status' => 503]]);
         $transport = $this->transportPolling($server);
 
         $transport->storedPayloadForInitialization();
 
-        self::assertSame([], $this->unrecoverableErrorsReported);
+        self::assertSame([], $this->rejectionsReported);
     }
 
-    public function testA429LogsOneErrorWithItsStatusAndIsNotReportedAsAnUnrecoverableError(): void
+    public function testA429LogsOneErrorWithItsStatusAndIsNotReportedAsARejection(): void
     {
         $server = $this->serverAnswering([
             ['status' => 429, 'headers' => ['Retry-After' => '120'], 'body' => 'Service suspended'],
@@ -919,7 +1147,7 @@ final class PollingTransportTest extends TestCase
         $transport->storedPayloadForInitialization();
 
         self::assertSame(429, $this->statusOfTheOneErrorLogged());
-        self::assertSame([], $this->unrecoverableErrorsReported);
+        self::assertSame([], $this->rejectionsReported);
     }
 
     public function testAfterA429WithARetryAfterOfTwoMinutesNoRequestPollsBeforeTwoMinutesHavePassed(): void
@@ -1240,7 +1468,8 @@ final class PollingTransportTest extends TestCase
                 recordedAtEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON,
                 untilEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON + 60_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -1263,7 +1492,8 @@ final class PollingTransportTest extends TestCase
                 recordedAtEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON,
                 untilEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON + 60_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -1400,7 +1630,8 @@ final class PollingTransportTest extends TestCase
             clientLifetime: new ClientLifetime($this->clock, 30_000),
             clock: $this->clock,
             logger: $this->logger,
-            reportUnrecoverableError: static function (): void {},
+            randomFraction: static fn(): float => 0.0,
+            reportRejectedPoll: static function (): void {},
             reportPayloadReceivedByAPoll: static function (): void {},
         );
 
@@ -1515,7 +1746,7 @@ final class PollingTransportTest extends TestCase
 
         $transport->storedPayloadForInitialization();
 
-        self::assertSame(1_024, substr_count($this->unrecoverableErrorsReported[0]->getMessage(), 'z'));
+        self::assertSame(1_024, substr_count($this->rejectionsReported[0]->getMessage(), 'z'));
     }
 
     public function testADeltaReceivedByAnEmptyStoreIsStoredAsItWasReceived(): void
@@ -1573,7 +1804,7 @@ final class PollingTransportTest extends TestCase
 
         $this->transportPolling($server)->storedPayloadForInitialization();
 
-        self::assertSame(401, $this->pollingPauseOf($server)?->refusalStatus);
+        self::assertSame(401, $this->pollingPauseOf($server)?->statusOfTheFailedPoll);
     }
 
     public function testA429IsRecordedInTheStoreWithItsStatus(): void
@@ -1582,7 +1813,7 @@ final class PollingTransportTest extends TestCase
 
         $this->transportPolling($server)->storedPayloadForInitialization();
 
-        self::assertSame(429, $this->pollingPauseOf($server)?->refusalStatus);
+        self::assertSame(429, $this->pollingPauseOf($server)?->statusOfTheFailedPoll);
     }
 
     public function testAPollThatGotNoAnswerIsRecordedInTheStoreAsFailedWithoutAStatus(): void
@@ -1597,7 +1828,8 @@ final class PollingTransportTest extends TestCase
                 recordedAtEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON,
                 untilEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON + 60_000,
                 pollFailed: true,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
             $this->pollingPauseOf($server),
         );
@@ -1617,14 +1849,14 @@ final class PollingTransportTest extends TestCase
         self::assertCount(1, $server->requestsReceived());
     }
 
-    public function testAfterTwoUrlsRefusedTheSameKeyNeitherIsPolledAgainInsideTheHour(): void
+    public function testAfterTwoUrlsRejectedTheSameKeyNeitherIsPolledAgainInsideThePollingInterval(): void
     {
         $firstServer = $this->serverAnswering([['status' => 401], ['status' => 401]]);
         $secondServer = $this->serverAnswering([['status' => 401], ['status' => 401]]);
         $this->transportPolling($firstServer)->storedPayloadForInitialization();
         $this->transportPolling($secondServer)->storedPayloadForInitialization();
 
-        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 3_599_999;
+        $this->clock->epochMilliseconds = self::NOVEMBER_12_2026_AT_NOON + 59_999;
         $this->transportPolling($firstServer)->storedPayloadForInitialization();
         $this->transportPolling($secondServer)->storedPayloadForInitialization();
 
@@ -1635,6 +1867,22 @@ final class PollingTransportTest extends TestCase
     public function testARequestThatFindsAnEmptyStorePausedAfterAFailedPollDoesNotWaitForTheRefreshLock(): void
     {
         $server = $this->serverAnswering([['status' => 503]]);
+        $this->transportPolling($server)->storedPayloadForInitialization();
+        $lockOfAnotherProcess = $this->storeOpenedAgain()->refreshLockAcquiredWithin(0);
+        self::assertNotNull($lockOfAnotherProcess);
+        $startedAt = hrtime(true);
+
+        $storedPayload = $this->transportPolling($server, timeoutMilliseconds: 2_000)->storedPayloadForInitialization();
+        $waitedMilliseconds = intdiv(hrtime(true) - $startedAt, 1_000_000);
+        $lockOfAnotherProcess->release();
+
+        self::assertSame(UndeliveredPayload::FailedPollOnRecord, $storedPayload);
+        self::assertLessThan(1_000, $waitedMilliseconds);
+    }
+
+    public function testARequestThatFindsAnEmptyStorePausedAfterARejectedPollDoesNotWaitForTheRefreshLock(): void
+    {
+        $server = $this->serverAnswering([['status' => 404, 'body' => 'Not Found']]);
         $this->transportPolling($server)->storedPayloadForInitialization();
         $lockOfAnotherProcess = $this->storeOpenedAgain()->refreshLockAcquiredWithin(0);
         self::assertNotNull($lockOfAnotherProcess);
@@ -1660,7 +1908,8 @@ final class PollingTransportTest extends TestCase
                 recordedAtEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON,
                 untilEpochMilliseconds: self::NOVEMBER_12_2026_AT_NOON + 60_000,
                 pollFailed: false,
-                refusalStatus: null,
+                statusOfTheFailedPoll: null,
+                rejectionsInARow: 0,
             ),
         );
         $refreshLock->release();
@@ -1678,7 +1927,7 @@ final class PollingTransportTest extends TestCase
         self::assertSame([], $server->requestsReceived());
     }
 
-    public function testTheRefreshLockIsFreeWhenAnUnrecoverableErrorOfAnEmptyStoreIsReported(): void
+    public function testTheRefreshLockIsFreeWhenARejectionOfAnEmptyStoreIsReported(): void
     {
         $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
         $transport = $this->transportPolling($server);
@@ -1688,7 +1937,7 @@ final class PollingTransportTest extends TestCase
         self::assertSame([true], $this->refreshLockWasFreeWhileReporting);
     }
 
-    public function testTheRefreshLockIsFreeWhenAnUnrecoverableErrorAtTheEndOfARequestIsReported(): void
+    public function testTheRefreshLockIsFreeWhenARejectionAtTheEndOfARequestIsReported(): void
     {
         $server = $this->serverAnswering([['status' => 401, 'body' => 'Unauthorized']]);
         $this->storePayload(['kind' => 'full', 'configs' => []], self::NOVEMBER_12_2026_AT_NOON - 60_000);
@@ -1745,8 +1994,9 @@ final class PollingTransportTest extends TestCase
             clientLifetime: new ClientLifetime($this->clock, $flushIntervalMilliseconds),
             clock: $this->clock,
             logger: $this->logger,
-            reportUnrecoverableError: function (ConfigDirectorConnectionException $error): void {
-                $this->unrecoverableErrorsReported[] = $error;
+            randomFraction: fn(): float => $this->randomFraction,
+            reportRejectedPoll: function (ConfigDirectorConnectionException $error): void {
+                $this->rejectionsReported[] = $error;
                 $refreshLock = $this->storeOpenedAgain()->refreshLockAcquiredWithin(0);
                 $this->refreshLockWasFreeWhileReporting[] = $refreshLock !== null;
                 $refreshLock?->release();

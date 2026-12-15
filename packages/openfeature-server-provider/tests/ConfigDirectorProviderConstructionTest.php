@@ -10,6 +10,7 @@ use ConfigDirector\ConnectionMode;
 use ConfigDirector\ConnectionOptions;
 use ConfigDirector\OpenFeature\ConfigDirectorProvider;
 use ConfigDirector\OpenFeature\Tests\Support\ErrorOfTheEvaluation;
+use ConfigDirector\OpenFeature\Tests\Support\PhpProcess;
 use ConfigDirector\OpenFeature\Tests\Support\ScriptedSdkServer;
 use ConfigDirector\OpenFeature\Tests\Support\StackTraceArguments;
 use ConfigDirector\OpenFeature\Tests\Support\TemporaryFolder;
@@ -57,6 +58,30 @@ final class ConfigDirectorProviderConstructionTest extends TestCase
         self::assertNull($details->getVariant());
         self::assertSame('PROVIDER_NOT_READY', ErrorOfTheEvaluation::codeIn($details));
         self::assertNotSame('', ErrorOfTheEvaluation::messageIn($details));
+    }
+
+    public function testAProviderCreatedOnceTheWaitAfterARejectedServerSdkKeyHasPassedResolvesFlagsToTheirValues(): void
+    {
+        $server = $this->serverAnsweringTheFirstRequestWith401AndThenThePayload();
+
+        $output = PhpProcess::outputOfARunToItsEnd(
+            __DIR__ . '/Processes/create-a-provider-before-and-after-the-wait-of-a-rejected-poll.php',
+            [$server->url, $this->storagePath, '301'],
+        );
+
+        self::assertSame("PROVIDER_NOT_READY false\nno-error true\n", $output);
+    }
+
+    public function testAProviderCreatedBeforeTheWaitAfterARejectedServerSdkKeyHasPassedStillResolvesWithProviderNotReady(): void
+    {
+        $server = $this->serverAnsweringTheFirstRequestWith401AndThenThePayload();
+
+        $output = PhpProcess::outputOfARunToItsEnd(
+            __DIR__ . '/Processes/create-a-provider-before-and-after-the-wait-of-a-rejected-poll.php',
+            [$server->url, $this->storagePath, '299'],
+        );
+
+        self::assertSame("PROVIDER_NOT_READY false\nPROVIDER_NOT_READY false\n", $output);
     }
 
     public function testCreatingTheProviderAsksConfigDirectorForValuesBeforeTheFirstRead(): void
@@ -136,6 +161,36 @@ final class ConfigDirectorProviderConstructionTest extends TestCase
             [],
             array_filter($dumps, static fn(string $dump): bool => str_contains($dump, 'server-sdk-key-to-keep-secret')),
         );
+    }
+
+    private function serverAnsweringTheFirstRequestWith401AndThenThePayload(): ScriptedSdkServer
+    {
+        $server = ScriptedSdkServer::answeringTheFirstRequestAndThenEveryOtherWith(
+            401,
+            '{"message":"Unauthorized"}',
+            200,
+            [
+                ...self::emptyServerSdkPayload(),
+                'configs' => [
+                    'new-checkout' => [
+                        'id' => 'id-of-new-checkout',
+                        'key' => 'new-checkout',
+                        'type' => 'boolean',
+                        'typeConstraints' => null,
+                        'variations' => [],
+                        'target' => [
+                            'environmentId' => '3f1b6c0a-52d4-4e8b-9a7c-0d2e4f6a8b10',
+                            'rules' => [],
+                            'defaultValue' => 'true',
+                            'defaultValueId' => 'value-new-checkout-on',
+                        ],
+                    ],
+                ],
+            ],
+        );
+        $this->servers[] = $server;
+
+        return $server;
     }
 
     /**

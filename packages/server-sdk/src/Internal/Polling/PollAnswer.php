@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Polling;
 
+use ConfigDirector\Internal\Connection\RejectedAnswer;
+use ConfigDirector\Internal\Connection\RejectionSchedule;
+
 final readonly class PollAnswer
 {
     /**
@@ -30,15 +33,26 @@ final readonly class PollAnswer
         return new self(PollAnswerKind::Unchanged);
     }
 
-    public static function refused(int $status, string $detail, ?RetryAfterHeader $retryAfterHeader): self
-    {
-        $kind = match (true) {
-            $status === 429 => PollAnswerKind::Throttled,
-            $status >= 400 && $status < 500 => PollAnswerKind::RefusedUnrecoverably,
-            default => PollAnswerKind::Refused,
+    public static function withStatus(
+        int $status,
+        string $detail,
+        ?RetryAfterHeader $retryAfterHeader,
+    ): self|RejectedAnswer {
+        return match (true) {
+            RejectionSchedule::isRejectionStatus($status) => new RejectedAnswer($status, $detail),
+            $status === 429 => new self(
+                PollAnswerKind::Throttled,
+                status: $status,
+                detail: $detail,
+                retryAfterHeader: $retryAfterHeader,
+            ),
+            default => new self(
+                PollAnswerKind::OtherErrorStatus,
+                status: $status,
+                detail: $detail,
+                retryAfterHeader: $retryAfterHeader,
+            ),
         };
-
-        return new self($kind, status: $status, detail: $detail, retryAfterHeader: $retryAfterHeader);
     }
 
     public static function unanswered(string $detail): self

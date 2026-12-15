@@ -9,8 +9,7 @@ enum PollAnswerKind
     case Payload;
     case Unchanged;
     case Throttled;
-    case RefusedUnrecoverably;
-    case Refused;
+    case OtherErrorStatus;
     case Unanswered;
     case TimedOut;
     case Unreadable;

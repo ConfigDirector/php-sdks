@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ConfigDirector\Internal\Streaming;
 
+use ConfigDirector\Internal\Connection\RejectedAnswer;
+use ConfigDirector\Internal\Connection\RejectionSchedule;
+
 final readonly class StreamEnd
 {
     private const int TOO_MANY_REQUESTS_STATUS = 429;
@@ -11,7 +14,6 @@ final readonly class StreamEnd
     private function __construct(
         public StreamEndKind $kind,
         public string $cause,
-        public ?int $status = null,
         public ?int $millisecondsTheServerAskedToWait = null,
     ) {}
 
@@ -20,17 +22,19 @@ final readonly class StreamEnd
         return new self(StreamEndKind::Unreachable, $cause);
     }
 
-    public static function refused(int $status, string $detail, ?int $millisecondsNamedByRetryAfter): self
-    {
+    public static function withStatus(
+        int $status,
+        string $detail,
+        ?int $millisecondsNamedByRetryAfter,
+    ): self|RejectedAnswer {
         return match (true) {
+            RejectionSchedule::isRejectionStatus($status) => new RejectedAnswer($status, $detail),
             $status === self::TOO_MANY_REQUESTS_STATUS => new self(
                 StreamEndKind::Throttled,
                 $detail,
-                status: $status,
                 millisecondsTheServerAskedToWait: $millisecondsNamedByRetryAfter,
             ),
-            $status >= 400 && $status < 500 => new self(StreamEndKind::RefusedUnrecoverably, $detail, status: $status),
-            default => new self(StreamEndKind::Refused, $detail, status: $status),
+            default => new self(StreamEndKind::OtherErrorStatus, $detail),
         };
     }
 

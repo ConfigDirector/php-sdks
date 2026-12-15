@@ -8,7 +8,7 @@ use Psr\Log\AbstractLogger;
 
 final class RecordingLogger extends AbstractLogger
 {
-    /** @var list<array{level: mixed, context: array<array-key, mixed>}> */
+    /** @var list<array{level: mixed, message: string, context: array<array-key, mixed>}> */
     private array $records = [];
 
     /**
@@ -17,7 +17,7 @@ final class RecordingLogger extends AbstractLogger
     #[\Override]
     public function log($level, string|\Stringable $message, array $context = []): void
     {
-        $this->records[] = ['level' => $level, 'context' => $context];
+        $this->records[] = ['level' => $level, 'message' => (string) $message, 'context' => $context];
     }
 
     /**
@@ -33,5 +33,20 @@ final class RecordingLogger extends AbstractLogger
         }
 
         return $contexts;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function messagesLoggedAt(string $level): array
+    {
+        $messages = [];
+        foreach ($this->records as $record) {
+            if ($record['level'] === $level) {
+                $messages[] = $record['message'];
+            }
+        }
+
+        return $messages;
     }
 }

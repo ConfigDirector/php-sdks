@@ -1215,7 +1215,7 @@ final class ClientTelemetryTest extends TestCase
         self::assertSame([], $this->logger->contextsLoggedAt(LogLevel::ERROR));
     }
 
-    public function testAReportRefusedWithA401StopsTheTelemetryOfTheRequestsThatFollow(): void
+    public function testAReportRejectedWithA401PausesTheTelemetryOfTheRequestsThatFollow(): void
     {
         $this->startSdkServerServing([], [['status' => 401], ['status' => 200]]);
         $client = $this->initializedClient();
@@ -1228,12 +1228,14 @@ final class ClientTelemetryTest extends TestCase
         $laterClient->dispose();
         $this->endARequestAfterTheFlushInterval();
 
+        $warnings = $this->logger->contextsLoggedAt(LogLevel::WARNING);
         self::assertCount(1, $this->telemetryRequestsReceived());
-        self::assertSame([['status' => 401]], $this->logger->contextsLoggedAt(LogLevel::WARNING));
+        self::assertCount(1, $warnings);
+        self::assertSame(401, $warnings[0]['status'] ?? null);
         self::assertSame([], $this->logger->contextsLoggedAt(LogLevel::ERROR));
     }
 
-    public function testARefusedReportFiresNoConnectionError(): void
+    public function testARejectedReportFiresNoConnectionError(): void
     {
         $this->startSdkServerServing([], [['status' => 401]]);
         $client = $this->initializedClient();
@@ -1253,7 +1255,7 @@ final class ClientTelemetryTest extends TestCase
         self::assertSame([], $connectionErrors);
     }
 
-    public function testAReportRefusedWithA413IsDiscardedAndTheNextReportCountsWhatItHeldAsDropped(): void
+    public function testAReportAnsweredWithA413IsDiscardedAndTheNextReportCountsWhatItHeldAsDropped(): void
     {
         $this->startSdkServerServing([], [['status' => 413], ['status' => 200]]);
         $client = $this->initializedClient();
@@ -1358,7 +1360,7 @@ final class ClientTelemetryTest extends TestCase
         self::assertCount(1, $this->logger->contextsLoggedAt(LogLevel::WARNING));
     }
 
-    public function testAfterAReportRefusedWithA401TheOtherReportsOfThatTelemetryAreNotSent(): void
+    public function testAfterAReportRejectedWithA401TheOtherReportsOfThatTelemetryAreNotSent(): void
     {
         $this->startSdkServerServing([], [['status' => 401], ['status' => 200]]);
         $storefront = $this->initializedClient(metadata: new Metadata(appName: 'storefront'));
@@ -1370,11 +1372,13 @@ final class ClientTelemetryTest extends TestCase
 
         $this->endARequestAfterTheFlushInterval();
 
+        $warnings = $this->logger->contextsLoggedAt(LogLevel::WARNING);
         self::assertCount(1, $this->telemetryRequestsReceived());
-        self::assertSame([['status' => 401]], $this->logger->contextsLoggedAt(LogLevel::WARNING));
+        self::assertCount(1, $warnings);
+        self::assertSame(401, $warnings[0]['status'] ?? null);
     }
 
-    public function testAfterAReportAnsweredWithA500TheOtherReportOfThatTelemetryIsStillSentAndTheNextReportCountsOnlyTheRefusedOneAsDropped(): void
+    public function testAfterAReportAnsweredWithA500TheOtherReportOfThatTelemetryIsStillSentAndTheNextReportCountsOnlyTheOneAnsweredWithA500AsDropped(): void
     {
         $this->startSdkServerServing([], [['status' => 500], ['status' => 200], ['status' => 200]]);
         $storefront = $this->initializedClient(metadata: new Metadata(appName: 'storefront'));
@@ -1673,7 +1677,7 @@ final class ClientTelemetryTest extends TestCase
         self::assertSame([], $this->logger->contextsLoggedAt(LogLevel::WARNING));
     }
 
-    public function testAReportRefusedWithA400StopsTheTelemetryOfTheRequestsThatFollow(): void
+    public function testAReportRejectedWithA400PausesTheTelemetryOfTheRequestsThatFollow(): void
     {
         $this->startSdkServerServing([], [['status' => 400], ['status' => 200]]);
         $client = $this->initializedClient();
@@ -1686,8 +1690,10 @@ final class ClientTelemetryTest extends TestCase
         $laterClient->dispose();
         $this->endARequestAfterTheFlushInterval();
 
+        $warnings = $this->logger->contextsLoggedAt(LogLevel::WARNING);
         self::assertCount(1, $this->telemetryRequestsReceived());
-        self::assertSame([['status' => 400]], $this->logger->contextsLoggedAt(LogLevel::WARNING));
+        self::assertCount(1, $warnings);
+        self::assertSame(400, $warnings[0]['status'] ?? null);
     }
 
     public function testARedirectIsNotFollowedAndItsReportIsDiscarded(): void
@@ -2081,7 +2087,7 @@ final class ClientTelemetryTest extends TestCase
         );
     }
 
-    public function testARefusalThatCannotBeRecordedLogsAWarningNamingTheFile(): void
+    public function testARejectionThatCannotBeRecordedLogsAWarningNamingTheFile(): void
     {
         $this->startSdkServerServing([], [['status' => 401]]);
         $client = $this->initializedClient();
@@ -2093,10 +2099,10 @@ final class ClientTelemetryTest extends TestCase
 
         $this->endARequestAfterTheFlushInterval();
 
-        self::assertSame(
-            [['status' => 401], ['file' => $fileOfTheSendingPause]],
-            $this->logger->contextsLoggedAt(LogLevel::WARNING),
-        );
+        $warnings = $this->logger->contextsLoggedAt(LogLevel::WARNING);
+        self::assertCount(2, $warnings);
+        self::assertSame(['file' => $fileOfTheSendingPause], $warnings[0]);
+        self::assertSame(401, $warnings[1]['status'] ?? null);
     }
 
     public function testARequestThatReadNothingAddsNothingToTheTelemetryOfTheLocalStore(): void

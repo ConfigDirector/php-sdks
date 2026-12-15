@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ConfigDirector\Tests\Internal\Polling;
 
 use ConfigDirector\Internal\Identity\SdkIdentity;
+use ConfigDirector\Internal\Polling\PollAnswer;
 use ConfigDirector\Internal\Polling\PollAnswerKind;
 use ConfigDirector\Internal\Polling\PollingEndpoint;
 use ConfigDirector\Metadata;
@@ -32,6 +33,7 @@ final class PollingEndpointTest extends TestCase
 
         $answer = $endpoint->answerToAPoll('session-1', lastUpdateTimestamp: null, timeLimitMilliseconds: 300);
 
+        self::assertInstanceOf(PollAnswer::class, $answer);
         self::assertSame(PollAnswerKind::TimedOut, $answer->kind);
     }
 
@@ -42,6 +44,7 @@ final class PollingEndpointTest extends TestCase
 
         $answer = $endpoint->answerToAPoll('session-1', lastUpdateTimestamp: null, timeLimitMilliseconds: 3_000);
 
+        self::assertInstanceOf(PollAnswer::class, $answer);
         self::assertSame(PollAnswerKind::Unanswered, $answer->kind);
     }
 
@@ -55,6 +58,7 @@ final class PollingEndpointTest extends TestCase
 
         $answer = $endpoint->answerToAPoll('session-1', lastUpdateTimestamp: null, timeLimitMilliseconds: 3_000);
 
+        self::assertInstanceOf(PollAnswer::class, $answer);
         self::assertSame(PollAnswerKind::Unanswered, $answer->kind);
     }
 
@@ -64,6 +68,7 @@ final class PollingEndpointTest extends TestCase
 
         $answer = $endpoint->answerToAPoll('session-1', lastUpdateTimestamp: null, timeLimitMilliseconds: 3_000);
 
+        self::assertInstanceOf(PollAnswer::class, $answer);
         self::assertSame(PollAnswerKind::Unanswered, $answer->kind);
     }
 
@@ -76,6 +81,7 @@ final class PollingEndpointTest extends TestCase
 
         $answer = $endpoint->answerToAPoll('session-1', lastUpdateTimestamp: null, timeLimitMilliseconds: 3_000);
 
+        self::assertInstanceOf(PollAnswer::class, $answer);
         self::assertSame(PollAnswerKind::Unanswered, $answer->kind);
         self::assertSame([], $this->server->requestsReceived());
     }

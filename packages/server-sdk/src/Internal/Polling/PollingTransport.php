@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace ConfigDirector\Internal\Polling;
 
 use ConfigDirector\ConfigDirectorConnectionException;
+use ConfigDirector\Internal\Connection\RejectedAnswer;
+use ConfigDirector\Internal\Connection\RejectionSchedule;
+use ConfigDirector\Internal\Connection\RetryOfARejectedRequestKind;
 use ConfigDirector\Internal\Connection\UndeliveredPayload;
 use ConfigDirector\Internal\Identity\SessionId;
 use ConfigDirector\Internal\LocalStore\LocalStore;
@@ -29,7 +32,8 @@ final class PollingTransport
     private bool $isClosed = false;
 
     /**
-     * @param \Closure(ConfigDirectorConnectionException): void $reportUnrecoverableError
+     * @param \Closure(): float $randomFraction
+     * @param \Closure(ConfigDirectorConnectionException): void $reportRejectedPoll
      * @param \Closure(StoredPayload): void $reportPayloadReceivedByAPoll
      */
     public function __construct(
@@ -40,7 +44,8 @@ final class PollingTransport
         private readonly ClientLifetime $clientLifetime,
         private readonly Clock $clock,
         private readonly LoggerInterface $logger,
-        private readonly \Closure $reportUnrecoverableError,
+        private readonly \Closure $randomFraction,
+        private readonly \Closure $reportRejectedPoll,
         private readonly \Closure $reportPayloadReceivedByAPoll,
     ) {}
 
@@ -217,15 +222,16 @@ final class PollingTransport
         }
 
         $pollingIntervalMilliseconds = $this->pollingInterval->milliseconds();
-        $sessionId = $storedPayload->sessionId
-            ?? $this->store->pollingPause($this->endpoint->url)->sessionId
-            ?? SessionId::newlyGenerated();
+        $pollingPauseOnRecord = $this->store->pollingPause($this->endpoint->url);
+        $sessionId = $storedPayload->sessionId ?? $pollingPauseOnRecord->sessionId ?? SessionId::newlyGenerated();
+        $rejectionsInARow = $pollingPauseOnRecord->rejectionsInARow ?? 0;
         $pauseWhileThePollIsUnanswered = new PollingPause(
             sessionId: $sessionId,
             recordedAtEpochMilliseconds: $now,
             untilEpochMilliseconds: $now + $pollingIntervalMilliseconds,
             pollFailed: false,
-            refusalStatus: null,
+            statusOfTheFailedPoll: null,
+            rejectionsInARow: $rejectionsInARow,
         );
         if (!$refreshLock->recordPollingPause($this->endpoint->url, $pauseWhileThePollIsUnanswered)) {
             return PollAttempt::unsent(
@@ -241,22 +247,43 @@ final class PollingTransport
             $timeLimitMilliseconds,
         );
         $answeredAt = $this->clock->epochMilliseconds();
+        if ($answer instanceof RejectedAnswer) {
+            return $this->rejectedPollAttempt(
+                $refreshLock,
+                new PollRejection(
+                    $answer,
+                    RejectionSchedule::retryOfARejectedPoll(
+                        $rejectionsInARow,
+                        ($this->randomFraction)(),
+                        $pollingIntervalMilliseconds,
+                    ),
+                ),
+                $sessionId,
+                $answeredAt,
+            );
+        }
+
         $pauseAfterTheFailedPollOf = static fn(int $pauseMilliseconds): PollingPause => new PollingPause(
             sessionId: $sessionId,
             recordedAtEpochMilliseconds: $answeredAt,
             untilEpochMilliseconds: $answeredAt + $pauseMilliseconds,
             pollFailed: true,
-            refusalStatus: $answer->status,
+            statusOfTheFailedPoll: $answer->status,
+            rejectionsInARow: $rejectionsInARow,
         );
 
         return match ($answer->kind) {
-            PollAnswerKind::Payload => PollAttempt::answeredWithAPayload(
-                new StoredPayload(
-                    StoredPayload::payloadAfterReceiving($answer->payload, $storedPayload),
-                    $answeredAt,
-                    $sessionId,
+            PollAnswerKind::Payload => $this->afterEndingTheRunOfRejections(
+                $refreshLock,
+                $pauseWhileThePollIsUnanswered,
+                PollAttempt::answeredWithAPayload(
+                    new StoredPayload(
+                        StoredPayload::payloadAfterReceiving($answer->payload, $storedPayload),
+                        $answeredAt,
+                        $sessionId,
+                    ),
+                    $answeredAt + $pollingIntervalMilliseconds,
                 ),
-                $answeredAt + $pollingIntervalMilliseconds,
             ),
             PollAnswerKind::Unchanged => $storedPayload === null
                 ? $this->failedPollAttempt(
@@ -264,9 +291,13 @@ final class PollingTransport
                     $pauseAfterTheFailedPollOf($pollingIntervalMilliseconds),
                     self::failureWithStatus(204),
                 )
-                : PollAttempt::answeredThatNothingChanged(
-                    new StoredPayload($storedPayload->payload, $answeredAt, $sessionId),
-                    $answeredAt + $pollingIntervalMilliseconds,
+                : $this->afterEndingTheRunOfRejections(
+                    $refreshLock,
+                    $pauseWhileThePollIsUnanswered,
+                    PollAttempt::answeredThatNothingChanged(
+                        new StoredPayload($storedPayload->payload, $answeredAt, $sessionId),
+                        $answeredAt + $pollingIntervalMilliseconds,
+                    ),
                 ),
             PollAnswerKind::Throttled => $this->failedPollAttempt(
                 $refreshLock,
@@ -276,22 +307,7 @@ final class PollingTransport
                 )),
                 self::failureWithStatus($answer->status),
             ),
-            PollAnswerKind::RefusedUnrecoverably => $this->failedPollAttempt(
-                $refreshLock,
-                $pauseAfterTheFailedPollOf($this->millisecondsPollingPausesAfterAnUnrecoverableRefusal()),
-                new ConfigDirectorConnectionException(
-                    sprintf(
-                        'Connection failed with status: %d%s. This is an unrecoverable error, the SDK will not '
-                        . 'connect again for %s.',
-                        $answer->status,
-                        $answer->detail === '' ? '' : " ({$answer->detail})",
-                        $this->pauseAfterAnUnrecoverableRefusalInWords(),
-                    ),
-                    $answer->status,
-                ),
-                failedUnrecoverably: true,
-            ),
-            PollAnswerKind::Refused => $this->failedPollAttempt(
+            PollAnswerKind::OtherErrorStatus => $this->failedPollAttempt(
                 $refreshLock,
                 $pauseAfterTheFailedPollOf($pollingIntervalMilliseconds),
                 self::failureWithStatus($answer->status),
@@ -315,11 +331,12 @@ final class PollingTransport
         string $sessionId,
         ?string $lastUpdateTimestamp,
         int $timeLimitMilliseconds,
-    ): PollAnswer {
+    ): PollAnswer|RejectedAnswer {
         $startedAt = hrtime(true);
         $answer = $this->endpoint->answerToAPoll($sessionId, $lastUpdateTimestamp, $timeLimitMilliseconds);
         $remainingMilliseconds = $timeLimitMilliseconds - intdiv(hrtime(true) - $startedAt, 1_000_000);
-        if ($answer->kind !== PollAnswerKind::Unanswered || $remainingMilliseconds < 1) {
+        $isUnanswered = $answer instanceof PollAnswer && $answer->kind === PollAnswerKind::Unanswered;
+        if (!$isUnanswered || $remainingMilliseconds < 1) {
             return $answer;
         }
 
@@ -331,51 +348,82 @@ final class PollingTransport
         return $this->endpoint->answerToAPoll($sessionId, $lastUpdateTimestamp, $remainingMilliseconds);
     }
 
+    private function afterEndingTheRunOfRejections(
+        RefreshLock $refreshLock,
+        PollingPause $pauseWhileThePollWasUnanswered,
+        PollAttempt $acceptedPollAttempt,
+    ): PollAttempt {
+        if ($pauseWhileThePollWasUnanswered->rejectionsInARow > 0) {
+            $refreshLock->recordPollingPause(
+                $this->endpoint->url,
+                $pauseWhileThePollWasUnanswered->withTheRunOfRejectionsEnded(),
+            );
+        }
+
+        return $acceptedPollAttempt;
+    }
+
+    private function rejectedPollAttempt(
+        RefreshLock $refreshLock,
+        PollRejection $rejection,
+        string $sessionId,
+        int $answeredAt,
+    ): PollAttempt {
+        $pauseAfterTheRejection = new PollingPause(
+            sessionId: $sessionId,
+            recordedAtEpochMilliseconds: $answeredAt,
+            untilEpochMilliseconds: $answeredAt + $rejection->retry->waitMilliseconds,
+            pollFailed: true,
+            statusOfTheFailedPoll: $rejection->answer->status,
+            rejectionsInARow: $rejection->retry->rejectionsInARow,
+        );
+        $refreshLock->recordPollingPause($this->endpoint->url, $pauseAfterTheRejection);
+
+        return PollAttempt::rejected($rejection, $pauseAfterTheRejection->untilEpochMilliseconds);
+    }
+
     private function failedPollAttempt(
         RefreshLock $refreshLock,
         PollingPause $pollingPause,
         ConfigDirectorConnectionException $failure,
-        bool $failedUnrecoverably = false,
     ): PollAttempt {
         $refreshLock->recordPollingPause($this->endpoint->url, $pollingPause);
 
-        return PollAttempt::failed($failure, $failedUnrecoverably, $pollingPause->untilEpochMilliseconds);
+        return PollAttempt::failed($failure, $pollingPause->untilEpochMilliseconds);
     }
 
     private function logAndReportTheFailureOf(PollAttempt $pollAttempt): void
     {
-        if ($pollAttempt->failure === null) {
-            return;
-        }
-        if (!$pollAttempt->failedUnrecoverably) {
-            $this->logger->error('[PollingTransport] Error during polling:', ['exception' => $pollAttempt->failure]);
+        $failure = $pollAttempt->failure;
+        match (true) {
+            $failure === null => null,
+            $failure instanceof PollRejection => $this->logAndReportThe($failure),
+            default => $this->logger->error('[PollingTransport] Error during polling:', ['exception' => $failure]),
+        };
+    }
 
-            return;
-        }
-
-        $this->logger->error(
-            sprintf(
-                '[PollingTransport] The connection encountered an unrecoverable error and will not be retried for '
-                . '%s. Configs will not receive updates until then.',
-                $this->pauseAfterAnUnrecoverableRefusalInWords(),
+    private function logAndReportThe(PollRejection $rejection): void
+    {
+        match ($rejection->retry->kind) {
+            RetryOfARejectedRequestKind::RejectionReportedInFull => $this->reportTheRejectionInFull($rejection),
+            RetryOfARejectedRequestKind::RejectionLoggedAsAWarning => $this->logger->warning(
+                '[PollingTransport] ' . RejectionSchedule::warningOfALaterRejection(
+                    $rejection->answer,
+                    $rejection->retry->waitMilliseconds,
+                ),
+                [
+                    'status' => $rejection->answer->status,
+                    'wait' => RejectionSchedule::waitInWords($rejection->retry->waitMilliseconds),
+                ],
             ),
-            ['exception' => $pollAttempt->failure],
-        );
-        ($this->reportUnrecoverableError)($pollAttempt->failure);
+        };
     }
 
-    private function millisecondsPollingPausesAfterAnUnrecoverableRefusal(): int
+    private function reportTheRejectionInFull(PollRejection $rejection): void
     {
-        return max($this->pollingInterval->milliseconds(), self::ONE_HOUR_MILLISECONDS);
-    }
-
-    private function pauseAfterAnUnrecoverableRefusalInWords(): string
-    {
-        $pauseMilliseconds = $this->millisecondsPollingPausesAfterAnUnrecoverableRefusal();
-
-        return $pauseMilliseconds === self::ONE_HOUR_MILLISECONDS
-            ? 'one hour'
-            : sprintf('%d minutes', (int) ceil($pauseMilliseconds / 60_000));
+        $error = RejectionSchedule::errorOfTheFirstRejection($rejection->answer, $rejection->retry->waitMilliseconds);
+        $this->logger->error('[PollingTransport] The connection was rejected.', ['exception' => $error]);
+        ($this->reportRejectedPoll)($error);
     }
 
     private static function failureWithStatus(?int $status): ConfigDirectorConnectionException

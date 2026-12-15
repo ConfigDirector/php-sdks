@@ -5,7 +5,7 @@ declare(strict_types=1);
 if (!isset($argv)) {
     throw new RuntimeException('This script takes its arguments from the command line.');
 }
-[, $status, $answerBody, $requestsFile] = $argv;
+[, $firstStatus, $firstAnswerBody, $laterStatus, $laterAnswerBody, $requestsFile] = $argv;
 
 set_error_handler(static fn(): bool => true);
 
@@ -14,6 +14,8 @@ if ($server === false) {
     throw new RuntimeException('The scripted SDK server could not listen on a local port.');
 }
 echo stream_socket_get_name($server, false) . "\n";
+
+$isTheFirstRequest = true;
 
 for (;;) {
     $connection = stream_socket_accept($server, 3_600.0);
@@ -61,6 +63,8 @@ for (;;) {
         FILE_APPEND | LOCK_EX,
     );
 
+    [$status, $answerBody] = $isTheFirstRequest ? [$firstStatus, $firstAnswerBody] : [$laterStatus, $laterAnswerBody];
+    $isTheFirstRequest = false;
     $answerBytes = strlen($answerBody);
     fwrite(
         $connection,

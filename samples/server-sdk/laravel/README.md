@@ -142,10 +142,13 @@ public function handle(ConfigDirectorSettings $settings, LogManager $logManager)
 ```
 
 `run()` returns when the process receives SIGTERM or SIGINT, after it has sent the telemetry the
-local store holds, and the command exits with 0. It throws when ConfigDirector refuses the key, when
-another streaming process already runs on the same local store, or when the local store cannot be
-used. The SDK has written the error to the log by then, so the command exits with 1 without
-reporting it again. In offline mode there is nothing to stream, and the command refuses to start.
+local store holds, and the command exits with 0. It throws when another streaming process already
+runs on the same local store, or when the local store cannot be used. The SDK has written the error
+to the log by then, so the command exits with 1 without reporting it again. When ConfigDirector
+rejects the key, the command keeps running and connects again within a minute, then at growing
+waits of up to an hour. Before version 0.2.0 of the SDK, `run()` threw for a rejected key and the
+command exited with 1. In offline mode there is nothing to stream, and the command refuses to
+start.
 
 In production, run one per host, as the system user that runs PHP-FPM, under a process
 manager that restarts it, such as Supervisor or a systemd service. When it stops, requests go back
@@ -225,9 +228,13 @@ ConfigDirector cannot be reached, leaves the client not ready, and every config 
 in-code default value this app passes in. That is the path a production app takes with a wrong
 key, so it is worth seeing: the app keeps serving, on the in-code default values you chose.
 
-With `fake-sample-key` ConfigDirector refuses the key. The request that asked logs that once at
-error level, and the SDK does not ask again for one hour: the requests that follow return at once
-with the in-code default values above. After you put a real key in `.env`, the next request asks
-ConfigDirector with that key, because each key has a local store of its own.
+With `fake-sample-key` ConfigDirector rejects the key. The request that asked logs that once at
+error level, and the requests that follow return at once with the in-code default values above
+while the host waits before asking again: one polling interval, 5 minutes, for the first retries,
+then growing waits of up to an hour. Each further rejection logs one warning. After you put a real
+key in `.env`, the next request asks ConfigDirector with that key, because each key has a local
+store of its own. Before version 0.2.0 of the SDK, the host did not ask again for one hour.
 
-`php artisan configdirector:stream` with `fake-sample-key` logs the refusal and exits with 1.
+`php artisan configdirector:stream` with `fake-sample-key` logs the rejection and keeps running,
+connecting again within a minute, then at growing waits of up to an hour. Before version 0.2.0 of
+the SDK it exited with 1.

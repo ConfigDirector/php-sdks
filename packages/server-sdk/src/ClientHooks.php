@@ -44,8 +44,9 @@ final readonly class ClientHooks
      * @param (callable(ConfigEvaluatedEvent): void)|list<callable(ConfigEvaluatedEvent): void>|null $configEvaluated
      *     Called each time a config is evaluated, before the read returns.
      * @param (callable(ConnectionErrorEvent): void)|list<callable(ConnectionErrorEvent): void>|null $connectionError
-     *     Called with a {@see ConnectionErrorEvent} when ConfigDirector refuses a request with a
-     *     4xx status other than 429.
+     *     Called with a {@see ConnectionErrorEvent} when ConfigDirector rejects a request with a
+     *     4xx status other than 429 and no request of this host was rejected since ConfigDirector
+     *     last accepted one.
      */
     public function __construct(
         callable|array|null $clientReady = null,

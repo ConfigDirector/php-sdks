@@ -25,13 +25,28 @@ final readonly class ScriptedSdkServer
      */
     public static function answeringEveryRequestWith(int $status, array|string $body): self
     {
+        return self::answeringTheFirstRequestAndThenEveryOtherWith($status, $body, $status, $body);
+    }
+
+    /**
+     * @param array<string, mixed>|string $firstBody
+     * @param array<string, mixed>|string $laterBody
+     */
+    public static function answeringTheFirstRequestAndThenEveryOtherWith(
+        int $firstStatus,
+        array|string $firstBody,
+        int $laterStatus,
+        array|string $laterBody,
+    ): self {
         $folder = TemporaryFolder::create();
         $process = proc_open(
             [
                 PHP_BINARY,
                 __DIR__ . '/Processes/scripted-sdk-server.php',
-                (string) $status,
-                is_string($body) ? $body : json_encode($body, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
+                (string) $firstStatus,
+                self::textOf($firstBody),
+                (string) $laterStatus,
+                self::textOf($laterBody),
                 self::requestsFileIn($folder),
             ],
             [1 => ['pipe', 'w'], 2 => STDERR],
@@ -118,6 +133,14 @@ final readonly class ScriptedSdkServer
             flock($openedRequestsFile, LOCK_UN);
             fclose($openedRequestsFile);
         }
+    }
+
+    /**
+     * @param array<string, mixed>|string $body
+     */
+    private static function textOf(array|string $body): string
+    {
+        return is_string($body) ? $body : json_encode($body, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
     }
 
     private static function requestsFileIn(string $folder): string

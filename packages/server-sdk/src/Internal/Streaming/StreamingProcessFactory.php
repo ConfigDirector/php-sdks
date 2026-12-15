@@ -91,6 +91,7 @@ final class StreamingProcessFactory
                 new TelemetryEndpoint($connectionOptions->url, $serverSdkKey, $metadata, $sdkIdentity),
                 $telemetryOptions->eventQueueLimit,
                 $clock,
+                $randomFraction,
                 $logger,
             ),
             $telemetryOptions->flushInterval,

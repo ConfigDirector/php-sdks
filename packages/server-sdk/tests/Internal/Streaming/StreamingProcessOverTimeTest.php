@@ -97,7 +97,7 @@ final class StreamingProcessOverTimeTest extends TestCase
         TemporaryFolder::remove($this->storagePath);
     }
 
-    public function testAStreamThatCannotBeOpenedIsTriedAgainAfterHalfOfTwoToTheAttemptSecondsWhenTheRandomShareIsNothing(): void
+    public function testAStreamThatCannotBeOpenedIsTriedAgainAfterHalfOfTwoToTheAttemptSecondsWhenTheRandomFractionIsNothing(): void
     {
         $server = $this->serverStreaming([['status' => 500], ['status' => 500], ['status' => 500]]);
         $this->randomFraction = 0.0;
@@ -120,7 +120,7 @@ final class StreamingProcessOverTimeTest extends TestCase
         self::assertCount(3, $server->requestsReceivedAt('/server/sse/v1'));
     }
 
-    public function testAStreamThatCannotBeOpenedIsTriedAgainAfterAlmostTwoToTheAttemptSecondsWhenTheRandomShareIsAlmostWhole(): void
+    public function testAStreamThatCannotBeOpenedIsTriedAgainAfterAlmostTwoToTheAttemptSecondsWhenTheRandomFractionIsAlmostWhole(): void
     {
         $server = $this->serverStreaming([['status' => 500], ['status' => 500]]);
         $this->randomFraction = 0.999;
@@ -401,7 +401,7 @@ final class StreamingProcessOverTimeTest extends TestCase
         self::assertSame($firstHeartbeat['body'], $secondHeartbeat['body']);
     }
 
-    public function testARefusedHeartbeatLeavesTheStreamOpenAndIsLoggedBelowInfo(): void
+    public function testAHeartbeatAnsweredWithA500LeavesTheStreamOpenAndIsLoggedBelowInfo(): void
     {
         $server = $this->serverStreaming(
             [['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)]]],
@@ -608,24 +608,161 @@ final class StreamingProcessOverTimeTest extends TestCase
         self::assertLessThan(512 * 1024, $bytesAfterTwelveStreamsWereDropped - $bytesAfterTwoStreamsWereDropped);
     }
 
-    public function testAStreamRefusedWithA403ThrowsAConnectionExceptionWithTheStatusAfterOneErrorNamingIt(): void
+    public function testAStreamRejectedWithA403LogsOneErrorNamingTheStatusTheAnswerWithoutTheKeyAndTheWait(): void
     {
-        $server = $this->serverStreaming([['status' => 403, 'body' => 'The key server-sdk-key is not allowed']]);
+        $this->serverStreaming([['status' => 403, 'body' => 'The key server-sdk-key is not allowed']]);
+        $this->randomFraction = 0.0;
         $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
 
-        $thrown = null;
-        try {
-            $this->advanceUntil($streamingProcess, static fn(): bool => false);
-        } catch (ConfigDirectorConnectionException $exception) {
-            $thrown = $exception;
-        }
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
 
-        self::assertInstanceOf(ConfigDirectorConnectionException::class, $thrown);
-        self::assertSame(403, $thrown->status);
-        self::assertStringNotContainsString('server-sdk-key', $thrown->getMessage());
-        self::assertSame([['exception' => $thrown]], $this->logger->contextsLoggedAt(LogLevel::ERROR));
+        $errors = $this->logger->contextsLoggedAt(LogLevel::ERROR);
+        self::assertCount(1, $errors);
+        $exception = $errors[0]['exception'] ?? null;
+        self::assertInstanceOf(ConfigDirectorConnectionException::class, $exception);
+        self::assertSame(403, $exception->status);
+        self::assertSame(
+            'Connection failed with status: 403 (The key [the server SDK key] is not allowed). The client will try '
+            . 'again in 30 seconds.',
+            $exception->getMessage(),
+        );
         self::assertSame([], $this->reconnectionsLogged());
-        self::assertCount(1, $server->requestsReceivedAt('/server/sse/v1'));
+    }
+
+    public function testAStreamRejectedWithA403IsOpenedAgainAfterHalfAMinuteWhenTheRandomFractionIsNothing(): void
+    {
+        $server = $this->serverStreaming([
+            ['status' => 403],
+            ['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)]],
+        ]);
+        $this->randomFraction = 0.0;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+
+        $this->clock->epochMilliseconds += 29_999;
+        $this->advanceForRealMilliseconds($streamingProcess, 30);
+        $streamRequestsOneMillisecondEarly = count($server->requestsReceivedAt('/server/sse/v1'));
+        $this->clock->epochMilliseconds += 1;
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->storedPayload() !== null);
+
+        self::assertSame(1, $streamRequestsOneMillisecondEarly);
+        self::assertCount(2, $server->requestsReceivedAt('/server/sse/v1'));
+    }
+
+    public function testAStreamRejectedWithA403IsOpenedAgainAfterAlmostAMinuteWhenTheRandomFractionIsAlmostWhole(): void
+    {
+        $server = $this->serverStreaming([
+            ['status' => 403],
+            ['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)]],
+        ]);
+        $this->randomFraction = 1 - PHP_FLOAT_EPSILON;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+
+        $this->clock->epochMilliseconds += 59_998;
+        $this->advanceForRealMilliseconds($streamingProcess, 30);
+        $streamRequestsOneMillisecondEarly = count($server->requestsReceivedAt('/server/sse/v1'));
+        $this->clock->epochMilliseconds += 1;
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->storedPayload() !== null);
+
+        self::assertSame(1, $streamRequestsOneMillisecondEarly);
+        self::assertCount(2, $server->requestsReceivedAt('/server/sse/v1'));
+    }
+
+    public function testAfterTheSecondRejectedStreamInARowTheStreamIsOpenedAgainAfterOneMinuteWhenTheRandomFractionIsNothing(): void
+    {
+        $server = $this->serverStreaming([
+            ['status' => 403],
+            ['status' => 403],
+            ['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)]],
+        ]);
+        $this->randomFraction = 0.0;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+        $this->clock->epochMilliseconds += 30_000;
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->rejectionsLoggedAsWarnings() !== []);
+
+        $this->clock->epochMilliseconds += 59_999;
+        $this->advanceForRealMilliseconds($streamingProcess, 30);
+        $streamRequestsOneMillisecondEarly = count($server->requestsReceivedAt('/server/sse/v1'));
+        $this->clock->epochMilliseconds += 1;
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->storedPayload() !== null);
+
+        self::assertSame(2, $streamRequestsOneMillisecondEarly);
+        self::assertCount(3, $server->requestsReceivedAt('/server/sse/v1'));
+    }
+
+    public function testALaterRejectedStreamOfTheRunLogsOneWarningNamingTheStatusAndTheWaitAndNoError(): void
+    {
+        $this->serverStreaming([
+            ['status' => 403, 'body' => 'The key server-sdk-key is not allowed'],
+            ['status' => 403, 'body' => 'The key server-sdk-key is not allowed'],
+        ]);
+        $this->randomFraction = 0.0;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+        $this->clock->epochMilliseconds += 30_000;
+
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->rejectionsLoggedAsWarnings() !== []);
+
+        self::assertSame([['status' => 403, 'wait' => '1 minute']], $this->rejectionsLoggedAsWarnings());
+        self::assertSame(
+            [
+                '[StreamingTransport] Connection failed with status: 403 (The key [the server SDK key] is not '
+                . 'allowed) again. The client will try again in 1 minute.',
+            ],
+            $this->logger->messagesLoggedAt(LogLevel::WARNING),
+        );
+        self::assertCount(1, $this->logger->contextsLoggedAt(LogLevel::ERROR));
+        self::assertSame([], $this->reconnectionsLogged());
+    }
+
+    public function testAStreamRejectedAfterAStreamHasOpenedLogsAnErrorAgain(): void
+    {
+        $this->serverStreaming([
+            ['status' => 403],
+            ['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)], 'closes' => true],
+            ['status' => 403],
+        ]);
+        $this->randomFraction = 0.0;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+        $this->clock->epochMilliseconds += 30_000;
+        $this->advanceUntil($streamingProcess, fn(): bool => count($this->reconnectionsLogged()) === 1);
+        $this->clock->epochMilliseconds += 1_000;
+
+        $this->advanceUntil($streamingProcess, fn(): bool => count($this->logger->contextsLoggedAt(LogLevel::ERROR)) === 2);
+
+        self::assertSame([], $this->rejectionsLoggedAsWarnings());
+    }
+
+    public function testAStreamRejectedAfterAStreamAnsweredWithA500StaysALaterRejectionOfTheRun(): void
+    {
+        $this->serverStreaming([['status' => 403], ['status' => 500], ['status' => 403]]);
+        $this->randomFraction = 0.0;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+        $this->clock->epochMilliseconds += 30_000;
+        $this->advanceUntil($streamingProcess, fn(): bool => count($this->reconnectionsLogged()) === 1);
+        $this->clock->epochMilliseconds += 2_000;
+
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->rejectionsLoggedAsWarnings() !== []);
+
+        self::assertSame([['status' => 403, 'wait' => '1 minute']], $this->rejectionsLoggedAsWarnings());
+        self::assertCount(1, $this->logger->contextsLoggedAt(LogLevel::ERROR));
+    }
+
+    public function testAStreamAnsweredWithA500AfterARejectedStreamIsTriedAgainAfterTheWaitOfTheSecondAttempt(): void
+    {
+        $this->serverStreaming([['status' => 403], ['status' => 500]]);
+        $this->randomFraction = 0.0;
+        $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
+        $this->advanceUntil($streamingProcess, fn(): bool => $this->logger->contextsLoggedAt(LogLevel::ERROR) !== []);
+        $this->clock->epochMilliseconds += 30_000;
+
+        $this->advanceUntil($streamingProcess, fn(): bool => count($this->reconnectionsLogged()) === 1);
+
+        self::assertSame([['attempt' => 2, 'delay' => 2_000]], $this->reconnectionsLogged());
     }
 
     public function testTheStoredPayloadIsConfirmedFreshEveryThirtySecondsWhileTheStreamIsOpen(): void
@@ -947,12 +1084,13 @@ final class StreamingProcessOverTimeTest extends TestCase
         self::assertCount(1, $reports);
     }
 
-    public function testAfterATelemetryReportRefusedWithA401TheStreamingProcessLogsOneWarningSendsNoNextReportAndKeepsItsStream(): void
+    public function testAfterATelemetryReportRejectedWithA401TheStreamingProcessLogsOneWarningSendsNoReportDuringThePauseAndKeepsItsStream(): void
     {
         $server = $this->serverStreaming(
             [['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)]]],
             ['/server/telemetry/v1' => ['status' => 401]],
         );
+        $this->randomFraction = 1 - PHP_FLOAT_EPSILON;
         $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
         $this->advanceUntil($streamingProcess, fn(): bool => $this->storedPayload() !== null);
         $this->aRequestReadsThePageSize();
@@ -965,16 +1103,20 @@ final class StreamingProcessOverTimeTest extends TestCase
 
         self::assertSame(1, $reportsBeforeThePause);
         self::assertCount(1, $server->requestsReceivedAt('/server/telemetry/v1'));
-        self::assertSame([['status' => 401]], $this->logger->contextsLoggedAt(LogLevel::WARNING));
+        self::assertSame(
+            [['status' => 401, 'pause' => '1 minute']],
+            $this->logger->contextsLoggedAt(LogLevel::WARNING),
+        );
         self::assertCount(1, $server->requestsReceivedAt('/server/sse/v1'));
     }
 
-    public function testWhileItsReportsAreStoppedTheStreamingProcessLeavesTheTelemetryOfAnotherUrlInTheLocalStore(): void
+    public function testWhileItsReportsArePausedTheStreamingProcessLeavesTheTelemetryOfAnotherUrlInTheLocalStore(): void
     {
         $server = $this->serverStreaming(
             [['chunks' => [self::eventOfTheFullPayloadWith(self::PAGE_SIZE_OF_25)]]],
             ['/server/telemetry/v1' => ['status' => 401]],
         );
+        $this->randomFraction = 1 - PHP_FLOAT_EPSILON;
         $streamingProcess = $this->streamingProcessHoldingTheLocalStore();
         $this->advanceUntil($streamingProcess, fn(): bool => $this->storedPayload() !== null);
         $this->aRequestReadsThePageSize();
@@ -1119,7 +1261,8 @@ final class StreamingProcessOverTimeTest extends TestCase
                     clientLifetime: $clientLifetime,
                     clock: $this->clock,
                     logger: $requestLogger,
-                    reportUnrecoverableError: static function (): void {},
+                    randomFraction: static fn(): float => 0.0,
+                    reportRejectedPoll: static function (): void {},
                     reportPayloadReceivedByAPoll: $reportPayloadReceivedByAPoll,
                 ),
                 $requestLogger,
@@ -1134,6 +1277,7 @@ final class StreamingProcessOverTimeTest extends TestCase
                     endpoint: new TelemetryEndpoint($serverUrl, 'server-sdk-key', new Metadata(), $sdkIdentity),
                     eventQueueLimit: 5_000,
                     clock: $this->clock,
+                    randomFraction: static fn(): float => 0.0,
                     logger: $requestLogger,
                 ),
                 flushIntervalMilliseconds: 10_000,
@@ -1178,6 +1322,17 @@ final class StreamingProcessOverTimeTest extends TestCase
         return array_values(array_filter(
             $this->logger->contextsLoggedAt($level),
             static fn(array $context): bool => array_key_exists('attempt', $context),
+        ));
+    }
+
+    /**
+     * @return list<array<array-key, mixed>>
+     */
+    private function rejectionsLoggedAsWarnings(): array
+    {
+        return array_values(array_filter(
+            $this->logger->contextsLoggedAt(LogLevel::WARNING),
+            static fn(array $context): bool => array_key_exists('wait', $context),
         ));
     }
 

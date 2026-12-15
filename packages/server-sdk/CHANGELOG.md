@@ -34,6 +34,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   context, and the report counts an invalid context submission with the reason
   (`identifier-too-long`, `name-too-long` or `traits-too-large`), as ConfigDirector counted it on
   arrival until now. Such a context no longer takes room in the local store's 8 MiB of telemetry.
+- A poll or a streaming connection that ConfigDirector rejects, meaning it answers with a 4xx
+  status other than 429 such as a 401 for a server SDK key it does not accept or a 404, no longer
+  stops the host from asking ConfigDirector for one hour, and no longer ends the streaming process.
+  The host now keeps retrying on a rejection schedule whose steps are 1, 2, 4, 8, 16 and 32 minutes,
+  then 60 minutes every time, counted by the rejections in a row, and it starts over at the first
+  step once a poll is accepted or a streaming connection opens. Each wait is a random length between
+  half its step and the whole step. The local store records the rejections in a row of the polls, so
+  every process of the host follows the same schedule. A poll after a rejected one waits the longer
+  of the polling interval and the rejection wait, so with the default polling interval the first
+  retries come after 5 minutes, and polling returns to its interval once a poll is accepted. When a
+  retry is accepted, the request that sent it becomes ready with the values and its `clientReady`
+  handlers run, and the requests that follow read the values from the local store, so an
+  application recovers without a restart once the cause is repaired.
+- The first rejected poll in a row is reported as before: `initialize()` returns at once without
+  values, an error is logged and the `connectionError` handlers run. The error now names the status
+  and the next wait, for example 'Connection failed with status: 401 (Unauthorized). The client will
+  try again in 5 minutes.', where it said the error was unrecoverable and named one hour, and the
+  line logged with it reads '[PollingTransport] The connection was rejected.' Each later rejected
+  poll in a row, from any process of the host, logs one warning naming the next wait, such as
+  '[PollingTransport] Connection failed with status: 401 (Unauthorized) again. The client will
+  try again in 5 minutes.', and runs no handler. A rejection that follows an accepted poll is
+  reported in full again.
+- The streaming process keeps running when ConfigDirector rejects its connection: `run()` no longer
+  throws `ConfigDirectorConnectionException`, and `vendor/bin/configdirector-stream` no longer exits
+  with 1 for it. It connects again on the rejection schedule. The first rejection in a row logs
+  '[StreamingTransport] The connection was rejected.' with an error that names the status and the
+  next wait, for example 'Connection failed with status: 401 (Unauthorized). The client will try
+  again in 45 seconds.', and each later one in a row logs one warning naming the status, the answer
+  and the next wait in place of the 'Scheduling reconnect attempt' line. While it retries, the
+  host's requests ask ConfigDirector by themselves once the stored values are older than the polling
+  interval, as they do whenever its connection is down.
+- A telemetry report that ConfigDirector rejects, meaning it answers with a 4xx status other than 413
+  and 429, no longer stops the host's telemetry for one hour. The host now pauses telemetry for the
+  wait of the same schedule, counted by the rejected reports in a row that the local store records:
+  the telemetry the local store holds is discarded, requests and the streaming process collect and
+  send nothing during the pause, then collect again, and the next report goes at the next flush. The
+  count starts over once a report is accepted. Evaluations and tracked events during a pause are not
+  reported and are not counted as dropped. Each rejected report logs one warning naming the pause,
+  for example 'A telemetry report was rejected with status 401. Telemetry is paused for 45
+  seconds.', where it said no more telemetry would be sent for one hour.
 
 ### Fixed
 

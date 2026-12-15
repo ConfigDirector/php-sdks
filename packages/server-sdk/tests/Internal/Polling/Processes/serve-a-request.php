@@ -22,7 +22,7 @@ use Psr\Log\LogLevel;
 if (!isset($argv)) {
     throw new RuntimeException('This script takes its arguments from the command line.');
 }
-[, $autoloadFile, $storagePath, $serverUrl, $nowEpochMilliseconds, $fileAwaitedBeforeEnding] = $argv;
+[, $autoloadFile, $storagePath, $serverUrl, $nowEpochMilliseconds, $fileAwaitedBeforeEnding, $configKeyRead] = $argv;
 
 require $autoloadFile;
 
@@ -37,6 +37,10 @@ $logger = new class extends AbstractLogger {
         if ($level === LogLevel::ERROR) {
             echo 'error-logged ', $exception instanceof ConfigDirectorConnectionException ? $exception->status : '', "\n";
         }
+        if ($level === LogLevel::WARNING) {
+            $status = $context['status'] ?? null;
+            echo 'warning-logged ', is_int($status) ? $status : '', "\n";
+        }
     }
 };
 $eventHandlers = new EventHandlers($logger);
@@ -49,7 +53,8 @@ $transport = new PollingTransport(
     clientLifetime: new ClientLifetime($clock, 30_000),
     clock: $clock,
     logger: $logger,
-    reportUnrecoverableError: $eventHandlers->deliverConnectionError(...),
+    randomFraction: static fn(): float => 1 - PHP_FLOAT_EPSILON,
+    reportRejectedPoll: $eventHandlers->deliverConnectionError(...),
     reportPayloadReceivedByAPoll: static function (): void {},
 );
 $client = new DefaultConfigDirectorClient(
@@ -66,6 +71,9 @@ $client->on('connectionError', static function (ConnectionErrorEvent $event): vo
 
 $client->initialize();
 echo $client->isReady() ? "ready\n" : "not-ready\n";
+if ($configKeyRead !== '') {
+    echo $configKeyRead, ' ', var_export($client->getValue($configKeyRead, 0), true), "\n";
+}
 
 while ($fileAwaitedBeforeEnding !== '' && !file_exists($fileAwaitedBeforeEnding)) {
     usleep(1_000);

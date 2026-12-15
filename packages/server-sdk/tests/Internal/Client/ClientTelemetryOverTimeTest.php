@@ -34,7 +34,7 @@ final class ClientTelemetryOverTimeTest extends TestCase
 
     private const int FLUSH_INTERVAL_MILLISECONDS = 30_000;
 
-    private const int ONE_HOUR_MILLISECONDS = 3_600_000;
+    private const float RANDOM_FRACTION_OF_THE_LONGEST_WAIT = 1 - PHP_FLOAT_EPSILON;
 
     private string $storagePath;
 
@@ -278,7 +278,7 @@ final class ClientTelemetryOverTimeTest extends TestCase
         self::assertCount(1, $server->requestsReceived());
     }
 
-    public function testNothingIsSentUntilOneHourAfterARefusal(): void
+    public function testNothingIsSentUntilThePauseAfterARejectedReportHasPassed(): void
     {
         $server = $this->serverAnswering([['status' => 401], ['status' => 200]]);
         $this->aRequestReads('page-size', $server);
@@ -286,45 +286,127 @@ final class ClientTelemetryOverTimeTest extends TestCase
         $this->aRequestEnds($server);
         $this->clock->epochMilliseconds += 1_000;
         $this->aRequestReads('banner', $server);
-        $this->clock->epochMilliseconds += self::ONE_HOUR_MILLISECONDS - 1_001;
+        $this->clock->epochMilliseconds += 59_999 - 1_001;
 
         $this->aRequestEnds($server);
 
         self::assertCount(1, $server->requestsReceived());
     }
 
-    public function testOneHourAfterARefusalTelemetryIsCollectedAgainWithoutWhatWasReadMeanwhile(): void
+    public function testOnceThePauseAfterARejectedReportHasPassedTelemetryIsCollectedAgainWithoutWhatWasReadMeanwhile(): void
     {
         $server = $this->serverAnswering([['status' => 401], ['status' => 200]]);
         $this->aRequestReads('page-size', $server);
         $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
         $this->aRequestEnds($server);
-        $this->clock->epochMilliseconds += self::ONE_HOUR_MILLISECONDS - 1;
+        $this->clock->epochMilliseconds += 59_999 - 1;
         $this->aRequestReads('banner', $server);
         $this->clock->epochMilliseconds += 1;
         $this->aRequestReads('theme', $server);
-        $reportsSentWhenTheHourHadJustPassed = count($server->requestsReceived());
+        $reportsSentWhenThePauseHadJustPassed = count($server->requestsReceived());
         $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
 
         $this->aRequestEnds($server);
 
-        [, $reportAfterTheHour] = $server->requestsReceived();
-        self::assertIsArray($reportAfterTheHour['body']);
-        self::assertSame(1, $reportsSentWhenTheHourHadJustPassed);
+        [, $reportAfterThePause] = $server->requestsReceived();
+        self::assertIsArray($reportAfterThePause['body']);
+        self::assertSame(1, $reportsSentWhenThePauseHadJustPassed);
         self::assertSame([['page-size'], ['theme']], self::keysReportedTo($server));
         self::assertSame(
             ['evaluatedConfig' => 0, 'capturedContexts' => 0],
-            $reportAfterTheHour['body']['droppedEvents'],
+            $reportAfterThePause['body']['droppedEvents'],
         );
     }
 
-    public function testARefusalByOneUrlDoesNotStopTheTelemetrySentToAnotherUrl(): void
+    public function testARejectedReportLogsOneWarningNamingTheStatusAndThePause(): void
     {
-        $serverThatRefuses = $this->serverAnswering([['status' => 401]]);
-        $anotherServer = $this->serverAnswering([['status' => 200]]);
-        $this->aRequestReads('page-size', $serverThatRefuses);
+        $server = $this->serverAnswering([['status' => 404]]);
+        $this->aRequestReads('page-size', $server);
         $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
-        $this->aRequestEnds($serverThatRefuses);
+
+        $this->aRequestEnds($server);
+
+        self::assertSame(
+            [['status' => 404, 'pause' => '1 minute']],
+            $this->logger->contextsLoggedAt(LogLevel::WARNING),
+        );
+    }
+
+    public function testAfterTheSecondRejectedReportInARowTelemetryIsCollectedAgainOnlyOnceItsPauseHasPassed(): void
+    {
+        $server = $this->serverAnswering([['status' => 404], ['status' => 404], ['status' => 200]]);
+        $this->rejectTwoReportsInARow($server);
+        $this->clock->epochMilliseconds += 119_998;
+        $this->aRequestReads('theme', $server);
+        $this->clock->epochMilliseconds += 1;
+        $this->aRequestReads('footer', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+
+        $this->aRequestEnds($server);
+
+        self::assertSame([['page-size'], ['banner'], ['footer']], self::keysReportedTo($server));
+    }
+
+    public function testTheSecondRejectedReportInARowLogsAWarningNamingThePauseOfTheSecondStep(): void
+    {
+        $server = $this->serverAnswering([['status' => 404], ['status' => 404]]);
+
+        $this->rejectTwoReportsInARow($server);
+
+        self::assertSame(
+            [['status' => 404, 'pause' => '1 minute'], ['status' => 404, 'pause' => '2 minutes']],
+            $this->logger->contextsLoggedAt(LogLevel::WARNING),
+        );
+    }
+
+    public function testAReportRejectedAfterAnAcceptedReportPausesTelemetryForTheFirstStepAgain(): void
+    {
+        $server = $this->serverAnswering([['status' => 404], ['status' => 200], ['status' => 404]]);
+        $this->aRequestReads('page-size', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($server);
+        $this->clock->epochMilliseconds += 59_999;
+        $this->aRequestReads('banner', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($server);
+        $this->aRequestReads('theme', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+
+        $this->aRequestEnds($server);
+
+        self::assertSame(
+            [['status' => 404, 'pause' => '1 minute'], ['status' => 404, 'pause' => '1 minute']],
+            $this->logger->contextsLoggedAt(LogLevel::WARNING),
+        );
+    }
+
+    public function testAReportAnsweredWithA503BetweenTwoRejectedReportsLeavesTheSecondRejectionInTheRun(): void
+    {
+        $server = $this->serverAnswering([['status' => 404], ['status' => 503], ['status' => 404]]);
+        $this->aRequestReads('page-size', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($server);
+        $this->clock->epochMilliseconds += 59_999;
+        $this->aRequestReads('banner', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($server);
+        $this->aRequestReads('theme', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+
+        $this->aRequestEnds($server);
+
+        $warnings = $this->logger->contextsLoggedAt(LogLevel::WARNING);
+        self::assertCount(3, $server->requestsReceived());
+        self::assertSame(['status' => 404, 'pause' => '2 minutes'], $warnings[2] ?? null);
+    }
+
+    public function testARejectionByOneUrlDoesNotStopTheTelemetrySentToAnotherUrl(): void
+    {
+        $serverThatRejects = $this->serverAnswering([['status' => 401]]);
+        $anotherServer = $this->serverAnswering([['status' => 200]]);
+        $this->aRequestReads('page-size', $serverThatRejects);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($serverThatRejects);
         $this->clock->epochMilliseconds += 1_000;
         $this->aRequestReads('banner', $anotherServer);
         $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
@@ -334,7 +416,7 @@ final class ClientTelemetryOverTimeTest extends TestCase
         self::assertSame([['banner']], self::keysReportedTo($anotherServer));
     }
 
-    public function testARefusalRecordedByAClockThatWasSetBackSinceDoesNotStopTelemetry(): void
+    public function testATelemetryPauseRecordedByAClockThatWasSetBackSinceDoesNotStopTelemetry(): void
     {
         $server = $this->serverAnswering([['status' => 401], ['status' => 200]]);
         $this->aRequestReads('page-size', $server);
@@ -577,6 +659,17 @@ final class ClientTelemetryOverTimeTest extends TestCase
         $this->clientThatOpenedTheLocalStore($server)->dispose();
     }
 
+    private function rejectTwoReportsInARow(ScriptedSdkServer $server): void
+    {
+        $this->aRequestReads('page-size', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($server);
+        $this->clock->epochMilliseconds += 59_999;
+        $this->aRequestReads('banner', $server);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS;
+        $this->aRequestEnds($server);
+    }
+
     /**
      * @param (\Closure(): void)|null $whileTheConnectionCloses
      */
@@ -604,6 +697,7 @@ final class ClientTelemetryOverTimeTest extends TestCase
                     ),
                     eventQueueLimit: 5_000,
                     clock: $this->clock,
+                    randomFraction: static fn(): float => self::RANDOM_FRACTION_OF_THE_LONGEST_WAIT,
                     logger: $this->logger,
                 ),
                 flushIntervalMilliseconds: self::FLUSH_INTERVAL_MILLISECONDS,
