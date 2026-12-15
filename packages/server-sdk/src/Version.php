@@ -9,7 +9,7 @@ namespace ConfigDirector;
  */
 final class Version
 {
-    public const string CURRENT = '0.1.1';
+    public const string CURRENT = '0.2.0';
 
     private function __construct() {}
 }

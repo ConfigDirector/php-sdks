@@ -14,9 +14,9 @@ Each package is a Composer project of its own, with its own `composer.json`, `co
 and development tools, so that a release can copy it to a repository of its own (see
 [Releasing](#releasing)). Each has its own version, changelog, and release.
 
-The provider requires a released range of the SDK, `^0.1.0`, which is what an application that
+The provider requires a released range of the SDK, `^0.2.0`, which is what an application that
 installs the provider from Packagist gets. In this working tree it reaches the SDK through a
-Composer path repository instead, which reports the SDK in `packages/server-sdk` as `0.1.0` whatever
+Composer path repository instead, which reports the SDK in `packages/server-sdk` as `0.2.0` whatever
 its `Version` class says, so the provider's lint and tests always run against the SDK as it is
 here. When the provider needs a later line of the SDK, change the requirement and the version the
 path repository reports together, in the provider's `composer.json`. The provider's release
