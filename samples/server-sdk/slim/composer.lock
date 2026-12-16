@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "88cece3f522ff10f1baf013d8108cc2f",
+    "content-hash": "afb5c2f39be4c9ddb135ce5fff0bdcc3",
     "packages": [
         {
             "name": "configdirector/server-sdk",
-            "version": "v0.1.1",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ConfigDirector/php-server-sdk.git",
-                "reference": "dcdde360969ce78a2701cfc10e91016f35b80c12"
+                "reference": "3621c50ca194d642a51992fdfa1b5e5cad852738"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ConfigDirector/php-server-sdk/zipball/dcdde360969ce78a2701cfc10e91016f35b80c12",
-                "reference": "dcdde360969ce78a2701cfc10e91016f35b80c12",
+                "url": "https://api.github.com/repos/ConfigDirector/php-server-sdk/zipball/3621c50ca194d642a51992fdfa1b5e5cad852738",
+                "reference": "3621c50ca194d642a51992fdfa1b5e5cad852738",
                 "shasum": ""
             },
             "require": {
@@ -67,10 +67,10 @@
                 "remote configuration"
             ],
             "support": {
-                "source": "https://github.com/ConfigDirector/php-server-sdk/tree/v0.1.1"
+                "source": "https://github.com/ConfigDirector/php-server-sdk/tree/v0.2.0"
             },
-            "time": "2026-11-16T18:08:02+00:00",
-            "published-time": "2026-11-16T18:29:56+00:00"
+            "time": "2026-12-15T20:16:47+00:00",
+            "published-time": "2026-12-15T21:01:15+00:00"
         },
         {
             "name": "fig/http-message-util",
@@ -1340,16 +1340,16 @@
         },
         {
             "name": "vlucas/phpdotenv",
-            "version": "v5.8.0",
+            "version": "v5.8.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/phpdotenv/phpdotenv.git",
-                "reference": "96149103e62ac67e915f6d2ef59b72dee2e011e0"
+                "reference": "ba37876e98122ca15151247ce1187d20ee8bf4e0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/phpdotenv/phpdotenv/zipball/96149103e62ac67e915f6d2ef59b72dee2e011e0",
-                "reference": "96149103e62ac67e915f6d2ef59b72dee2e011e0",
+                "url": "https://api.github.com/repos/phpdotenv/phpdotenv/zipball/ba37876e98122ca15151247ce1187d20ee8bf4e0",
+                "reference": "ba37876e98122ca15151247ce1187d20ee8bf4e0",
                 "shasum": ""
             },
             "require": {
@@ -1408,7 +1408,7 @@
             ],
             "support": {
                 "issues": "https://github.com/phpdotenv/phpdotenv/issues",
-                "source": "https://github.com/phpdotenv/phpdotenv/tree/v5.8.0"
+                "source": "https://github.com/phpdotenv/phpdotenv/tree/v5.8.1"
             },
             "funding": [
                 {
@@ -1420,8 +1420,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-25T16:26:19+00:00",
-            "published-time": "2026-10-25T16:26:50+00:00"
+            "time": "2026-11-23T00:53:11+00:00",
+            "published-time": "2026-11-23T00:53:39+00:00"
         }
     ],
     "packages-dev": [

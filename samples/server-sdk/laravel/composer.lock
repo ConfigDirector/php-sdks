@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "9184973c633a55bd92a6af7218b0a049",
+    "content-hash": "4fce2bb20f90ac7004ecead74581d833",
     "packages": [
         {
             "name": "brick/math",
@@ -144,16 +144,16 @@
         },
         {
             "name": "configdirector/server-sdk",
-            "version": "v0.1.1",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ConfigDirector/php-server-sdk.git",
-                "reference": "dcdde360969ce78a2701cfc10e91016f35b80c12"
+                "reference": "3621c50ca194d642a51992fdfa1b5e5cad852738"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ConfigDirector/php-server-sdk/zipball/dcdde360969ce78a2701cfc10e91016f35b80c12",
-                "reference": "dcdde360969ce78a2701cfc10e91016f35b80c12",
+                "url": "https://api.github.com/repos/ConfigDirector/php-server-sdk/zipball/3621c50ca194d642a51992fdfa1b5e5cad852738",
+                "reference": "3621c50ca194d642a51992fdfa1b5e5cad852738",
                 "shasum": ""
             },
             "require": {
@@ -203,10 +203,10 @@
                 "remote configuration"
             ],
             "support": {
-                "source": "https://github.com/ConfigDirector/php-server-sdk/tree/v0.1.1"
+                "source": "https://github.com/ConfigDirector/php-server-sdk/tree/v0.2.0"
             },
-            "time": "2026-11-16T18:08:02+00:00",
-            "published-time": "2026-11-16T18:29:56+00:00"
+            "time": "2026-12-15T20:16:47+00:00",
+            "published-time": "2026-12-15T21:01:15+00:00"
         },
         {
             "name": "dflydev/dot-access-data",
