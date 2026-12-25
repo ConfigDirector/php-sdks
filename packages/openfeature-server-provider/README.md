@@ -93,6 +93,7 @@ to keep it in a rollout.
 |---|---|---|
 | A value was served | `TARGETING_MATCH`, with the variation's name as the variant when it has one, otherwise the value's ID | |
 | A percentage rollout was skipped because the context has no targeting key or `id` | `DEFAULT`, with the variant of the default targeting rule value | |
+| The context does not meet the config's prerequisites | `DEFAULT`, with the variant of the not-met value | |
 | The config has no value | `DEFAULT` | |
 | No config has that key | `ERROR` | `FLAG_NOT_FOUND` |
 | The value cannot be read as the requested type | `ERROR` | `TYPE_MISMATCH` |

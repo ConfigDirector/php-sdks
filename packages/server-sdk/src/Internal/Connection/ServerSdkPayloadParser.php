@@ -6,6 +6,7 @@ namespace ConfigDirector\Internal\Connection;
 
 use ConfigDirector\Internal\Evaluation\AttributeCondition;
 use ConfigDirector\Internal\Evaluation\Condition;
+use ConfigDirector\Internal\Evaluation\Prerequisite;
 use ConfigDirector\Internal\Evaluation\Rule;
 use ConfigDirector\Internal\Evaluation\ScalarText;
 use ConfigDirector\Internal\Evaluation\Segment;
@@ -49,9 +50,21 @@ final class ServerSdkPayloadParser
                 self::textOrNullIn($wireTarget, 'defaultValueId'),
                 self::textOrNullIn($wireTarget, 'defaultVariationId'),
                 array_map(self::ruleDefinedBy(...), self::listIn($wireTarget, 'rules', 'the config')),
+                array_map(
+                    self::prerequisiteDefinedBy(...),
+                    self::listIn($wireTarget, 'prerequisites', 'the config'),
+                ),
+                ScalarText::of($wireTarget['prerequisitesNotMetValue'] ?? null) ?? '',
+                self::textOrNullIn($wireTarget, 'prerequisitesNotMetValueId'),
+                self::textOrNullIn($wireTarget, 'prerequisitesNotMetVariationId'),
             ),
             self::variationsListedIn($wireConfig),
         );
+    }
+
+    public static function configIdIn(mixed $wireConfig): ?string
+    {
+        return is_array($wireConfig) ? self::textOrNullIn($wireConfig, 'id') : null;
     }
 
     /**
@@ -74,6 +87,19 @@ final class ServerSdkPayloadParser
         }
 
         return $variations;
+    }
+
+    private static function prerequisiteDefinedBy(mixed $wirePrerequisite): Prerequisite
+    {
+        if (!is_array($wirePrerequisite)) {
+            throw new UnreadableDefinition('a prerequisite is not an object');
+        }
+
+        return new Prerequisite(
+            self::textRequiredIn($wirePrerequisite, 'configId', 'a prerequisite'),
+            self::textRequiredIn($wirePrerequisite, 'operator', 'a prerequisite'),
+            self::targetValuesListedIn($wirePrerequisite, 'a prerequisite'),
+        );
     }
 
     private static function ruleDefinedBy(mixed $wireRule): Rule
@@ -156,11 +182,21 @@ final class ServerSdkPayloadParser
             self::textOrNullIn($wireCondition, 'trait'),
             self::textRequiredIn($wireCondition, 'operator', 'a condition'),
             self::textRequiredIn($wireCondition, 'targetType', 'a condition'),
-            array_map(
-                static fn(mixed $targetValue): string => ScalarText::of($targetValue)
-                    ?? throw new UnreadableDefinition('a condition has a target value that is not text'),
-                self::listIn($wireCondition, 'targetValues', 'a condition'),
-            ),
+            self::targetValuesListedIn($wireCondition, 'a condition'),
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $wireObject
+     *
+     * @return list<string>
+     */
+    private static function targetValuesListedIn(array $wireObject, string $owner): array
+    {
+        return array_map(
+            static fn(mixed $targetValue): string => ScalarText::of($targetValue)
+                ?? throw new UnreadableDefinition("{$owner} has a target value that is not text"),
+            self::listIn($wireObject, 'targetValues', $owner),
         );
     }
 

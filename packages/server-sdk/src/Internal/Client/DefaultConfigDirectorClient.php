@@ -16,6 +16,7 @@ use ConfigDirector\Internal\Evaluation\ConfigEvaluator;
 use ConfigDirector\Internal\Evaluation\EvaluationContext;
 use ConfigDirector\Internal\Evaluation\ServedBy;
 use ConfigDirector\Internal\Evaluation\ServedValue;
+use ConfigDirector\Internal\Evaluation\TargetingRules;
 use ConfigDirector\Internal\Telemetry\ClientTelemetry;
 use ConfigDirector\Internal\Telemetry\InvalidContextKindRecording;
 use ConfigDirector\Internal\Telemetry\InvalidContextSubmissions;
@@ -332,6 +333,7 @@ final class DefaultConfigDirectorClient implements ConfigDirectorClient
                 reason: match ($servedValue->servedBy) {
                     ServedBy::MatchingRule, ServedBy::DefaultTargetingRule => EvaluationReason::FoundMatch,
                     ServedBy::DefaultTargetingRuleAfterSkippedRollout => EvaluationReason::RolloutSkippedNoIdentifier,
+                    ServedBy::UnmetPrerequisite => EvaluationReason::PrerequisiteNotMet,
                 },
                 context: $admittedContext,
             );
@@ -452,6 +454,8 @@ final class DefaultConfigDirectorClient implements ConfigDirectorClient
                 appVersion: $this->metadata->appVersion,
             ),
             $payload->segments($logger),
+            static fn(string $configId): ?TargetingRules
+                => $payload->configWithId($configId, $logger)?->targetingRules,
         );
     }
 }

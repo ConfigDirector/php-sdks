@@ -107,10 +107,12 @@ interface ConfigDirectorClient
     /**
      * Watches a config. The callback is called with the config's value each time the client
      * receives values in which the config is new or changed, whether or not the value changed for
-     * this context, and with the in-code default value when the config is removed. It is not
-     * called when the watch is registered. The client receives values during {@see initialize()},
-     * so a watch registered before it receives the value during it. {@see on()} says when else
-     * the client receives values.
+     * this context, and with the in-code default value when the config is removed. It is also
+     * called when a config this one depends on through its prerequisites, directly or through a
+     * chain, is new, changed or removed. A config counts as changed when a segment its targeting
+     * rules use changed. The callback is not called when the watch is registered. The client
+     * receives values during {@see initialize()}, so a watch registered before it receives the
+     * value during it. {@see on()} says when else the client receives values.
      *
      * Each value is evaluated as {@see getValue()} evaluates it and fires `configEvaluated`. A
      * callback that throws is logged at error level and ignored: the other watches still run.

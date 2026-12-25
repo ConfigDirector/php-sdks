@@ -207,6 +207,42 @@ final class ConfigDirectorProviderReadsTest extends TestCase
         self::assertNull($details->getError());
     }
 
+    public function testAContextThatFailsAPrerequisiteResolvesToTheNotMetValueWithTheReasonDefaultAndItsValueId(): void
+    {
+        $client = self::openFeatureClient();
+
+        $details = $client->getBooleanDetails('express-pay', true);
+
+        self::assertFalse($details->getValue());
+        self::assertSame(Reason::DEFAULT, $details->getReason());
+        self::assertSame('value-express-pay-not-met', $details->getVariant());
+        self::assertNull($details->getError());
+    }
+
+    public function testANotMetValueOfANamedVariationHasTheNameOfTheVariationAsTheVariant(): void
+    {
+        $client = self::openFeatureClient();
+
+        $details = $client->getStringDetails('checkout-copy', 'none');
+
+        self::assertSame('Buy', $details->getValue());
+        self::assertSame(Reason::DEFAULT, $details->getReason());
+        self::assertSame('Holdout', $details->getVariant());
+        self::assertNull($details->getError());
+    }
+
+    public function testAContextThatMeetsAPrerequisiteResolvesToTheValueTheTargetingRulesServe(): void
+    {
+        $client = self::openFeatureClient();
+
+        $details = $client->getBooleanDetails('gift-wrap', false);
+
+        self::assertTrue($details->getValue());
+        self::assertSame(Reason::TARGETING_MATCH, $details->getReason());
+        self::assertSame('value-gift-wrap-on', $details->getVariant());
+        self::assertNull($details->getError());
+    }
+
     public function testAFlagWithoutAValueResolvesToTheInCodeDefaultValueWithTheReasonDefaultAndNoError(): void
     {
         $client = self::openFeatureClient();
@@ -271,6 +307,17 @@ final class ConfigDirectorProviderReadsTest extends TestCase
                     'value-dark',
                 ),
                 'new-onboarding' => self::configWithARolloutAndClassicAsItsDefaultTargetingRuleValue(),
+                'express-pay' => self::requiringNewCheckoutToServe(
+                    'false',
+                    self::configServing('express-pay', 'boolean', 'true', 'value-express-pay-on'),
+                    'false',
+                ),
+                'gift-wrap' => self::requiringNewCheckoutToServe(
+                    'true',
+                    self::configServing('gift-wrap', 'boolean', 'true', 'value-gift-wrap-on'),
+                    'false',
+                ),
+                'checkout-copy' => self::checkoutCopyWithTheHoldoutAsItsNotMetVariation(),
                 'config-without-a-value' => self::configServing('config-without-a-value', 'string', '', ''),
             ],
             'segments' => new \stdClass(),
@@ -301,6 +348,42 @@ final class ConfigDirectorProviderReadsTest extends TestCase
                 'defaultValueId' => $valueId,
             ],
         ];
+    }
+
+    /**
+     * @param WireConfig $config
+     *
+     * @return WireConfig
+     */
+    private static function requiringNewCheckoutToServe(string $value, array $config, string $notMetValue): array
+    {
+        $config['target']['prerequisites'] = [
+            ['configId' => 'id-of-new-checkout', 'operator' => 'is one of', 'targetValues' => [$value]],
+        ];
+        $config['target']['prerequisitesNotMetValue'] = $notMetValue;
+        $config['target']['prerequisitesNotMetValueId'] = "value-{$config['key']}-not-met";
+
+        return $config;
+    }
+
+    /**
+     * @return WireConfig
+     */
+    private static function checkoutCopyWithTheHoldoutAsItsNotMetVariation(): array
+    {
+        $config = self::requiringNewCheckoutToServe(
+            'false',
+            self::configServingItsVariation(
+                'checkout-copy',
+                ['id' => 'variation-treatment', 'name' => 'Treatment', 'value' => 'Pay now'],
+                'value-pay-now',
+            ),
+            'Buy',
+        );
+        $config['variations'][] = ['id' => 'variation-holdout', 'name' => 'Holdout', 'value' => 'Buy'];
+        $config['target']['prerequisitesNotMetVariationId'] = 'variation-holdout';
+
+        return $config;
     }
 
     /**

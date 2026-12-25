@@ -9,4 +9,5 @@ enum ServedBy
     case MatchingRule;
     case DefaultTargetingRule;
     case DefaultTargetingRuleAfterSkippedRollout;
+    case UnmetPrerequisite;
 }

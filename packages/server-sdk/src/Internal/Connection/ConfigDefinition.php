@@ -90,6 +90,20 @@ final readonly class ConfigDefinition
         return false;
     }
 
+    /**
+     * @param array<array-key, true> $configIds
+     */
+    public function hasAPrerequisiteOnAnyOf(array $configIds): bool
+    {
+        foreach ($this->targetingRules->prerequisites as $prerequisite) {
+            if (isset($configIds[$prerequisite->configId])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function variationWithId(?string $variationId): ?Variation
     {
         foreach ($this->variations as $variation) {

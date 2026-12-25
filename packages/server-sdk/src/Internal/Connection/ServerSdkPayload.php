@@ -19,6 +19,9 @@ final class ServerSdkPayload
 
     private bool $isEveryConfigRead = false;
 
+    /** @var array<array-key, string>|null */
+    private ?array $configKeysById = null;
+
     /** @var array<string, Segment>|null */
     private ?array $segmentsRead = null;
 
@@ -69,6 +72,14 @@ final class ServerSdkPayload
         }
 
         return $this->configsRead[$configKey] ?? null;
+    }
+
+    public function configWithId(string $configId, LoggerInterface $logger): ?ConfigDefinition
+    {
+        $this->configKeysById ??= $this->configKeysById();
+        $configKey = $this->configKeysById[$configId] ?? null;
+
+        return $configKey === null ? null : $this->configWithKey($configKey, $logger);
     }
 
     /**
@@ -133,24 +144,91 @@ final class ServerSdkPayload
     public function configsUpdatedSince(?self $heldPayload, LoggerInterface $logger): ConfigsUpdatedEvent
     {
         if ($heldPayload === null) {
-            return new ConfigsUpdatedEvent($this->configKeys($logger), []);
+            return new ConfigsUpdatedEvent(self::keysOf($this->configs($logger)), []);
         }
 
         $changedSegmentIds = $this->idsOfSegmentsDefinedOtherwiseIn($heldPayload, $logger);
         $heldConfigs = $heldPayload->configs($logger);
-        $changedConfigKeys = [];
-        foreach ($this->configs($logger) as $configKey => $definition) {
+        $configs = $this->configs($logger);
+        $changedConfigs = [];
+        foreach ($configs as $configKey => $definition) {
             $heldDefinition = $heldConfigs[$configKey] ?? null;
             $isNewOrChanged = $heldDefinition === null || !$definition->isDefinedAs($heldDefinition);
             if ($isNewOrChanged || $definition->usesAnySegmentOf($changedSegmentIds)) {
-                $changedConfigKeys[] = (string) $configKey;
+                $changedConfigs[$configKey] = $definition;
+            }
+        }
+        $unchangedConfigs = array_diff_key($configs, $changedConfigs);
+        $replacedAndRemovedConfigs = array_diff_key($heldConfigs, $unchangedConfigs);
+        $changedAndDependentConfigs = $changedConfigs + self::configsDependingOnAnyOf(
+            self::configIdsOf($changedConfigs) + self::configIdsOf($replacedAndRemovedConfigs),
+            $unchangedConfigs,
+        );
+
+        return new ConfigsUpdatedEvent(
+            self::keysOf(array_intersect_key($configs, $changedAndDependentConfigs)),
+            self::keysOf(array_diff_key($heldConfigs, $configs)),
+        );
+    }
+
+    /**
+     * @param array<array-key, true> $configIds
+     * @param array<string, ConfigDefinition> $candidates
+     *
+     * @return array<string, ConfigDefinition>
+     */
+    private static function configsDependingOnAnyOf(array $configIds, array $candidates): array
+    {
+        $dependentConfigs = [];
+        while ($configIds !== []) {
+            $directlyDependentConfigs = array_filter(
+                array_diff_key($candidates, $dependentConfigs),
+                static fn(ConfigDefinition $definition): bool => $definition->hasAPrerequisiteOnAnyOf($configIds),
+            );
+            $dependentConfigs += $directlyDependentConfigs;
+            $configIds = self::configIdsOf($directlyDependentConfigs);
+        }
+
+        return $dependentConfigs;
+    }
+
+    /**
+     * @param array<string, ConfigDefinition> $configs
+     *
+     * @return array<array-key, true>
+     */
+    private static function configIdsOf(array $configs): array
+    {
+        $configIds = [];
+        foreach ($configs as $definition) {
+            $configIds[$definition->id] = true;
+        }
+
+        return $configIds;
+    }
+
+    /**
+     * @return array<array-key, string>
+     */
+    private function configKeysById(): array
+    {
+        $configKeysById = [];
+        if ($this->isEveryConfigRead) {
+            foreach ($this->configsRead as $configKey => $definition) {
+                $configKeysById[$definition->id] = (string) $configKey;
+            }
+
+            return $configKeysById;
+        }
+
+        foreach ($this->wireConfigsNotAllReadYet as $configKey => $wireConfig) {
+            $configId = ServerSdkPayloadParser::configIdIn($wireConfig);
+            if ($configId !== null) {
+                $configKeysById[$configId] = (string) $configKey;
             }
         }
 
-        return new ConfigsUpdatedEvent(
-            $changedConfigKeys,
-            array_values(array_diff($heldPayload->configKeys($logger), $this->configKeys($logger))),
-        );
+        return $configKeysById;
     }
 
     private function readTheWireConfigWithKey(string $configKey, LoggerInterface $logger): void
@@ -170,11 +248,13 @@ final class ServerSdkPayload
     }
 
     /**
+     * @param array<string, ConfigDefinition> $configs
+     *
      * @return list<string>
      */
-    private function configKeys(LoggerInterface $logger): array
+    private static function keysOf(array $configs): array
     {
-        return array_map(strval(...), array_keys($this->configs($logger)));
+        return array_map(strval(...), array_keys($configs));
     }
 
     /**

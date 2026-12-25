@@ -19,6 +19,9 @@ enum EvaluationReason: string
      */
     case RolloutSkippedNoIdentifier = 'rollout-skipped-no-identifier';
 
+    /** The not-met value was returned: the context does not meet the config's prerequisites. */
+    case PrerequisiteNotMet = 'prerequisite-not-met';
+
     /** The in-code default value was returned because no config has the given key. */
     case ConfigStateMissing = 'config-state-missing';
 

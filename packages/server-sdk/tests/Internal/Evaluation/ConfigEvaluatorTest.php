@@ -609,7 +609,13 @@ final class ConfigEvaluatorTest extends TestCase
             rules: $rules,
         );
 
-        return (new ConfigEvaluator())->evaluate(self::CONTRACT_CONFIG_ID, $targetingRules, $context, $segments);
+        return (new ConfigEvaluator())->evaluate(
+            self::CONTRACT_CONFIG_ID,
+            $targetingRules,
+            $context,
+            $segments,
+            static fn(string $configId): ?TargetingRules => null,
+        );
     }
 
     private static function valueRule(string $id, ?int $order, string $value, Condition ...$conditions): Rule

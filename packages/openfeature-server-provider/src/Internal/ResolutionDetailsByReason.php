@@ -24,6 +24,7 @@ final class ResolutionDetailsByReason
         return match ($evaluation->reason) {
             EvaluationReason::FoundMatch => self::servedValueResolution($evaluation, Reason::TARGETING_MATCH),
             EvaluationReason::RolloutSkippedNoIdentifier => self::servedValueResolution($evaluation, Reason::DEFAULT),
+            EvaluationReason::PrerequisiteNotMet => self::servedValueResolution($evaluation, Reason::DEFAULT),
             EvaluationReason::ValueMissing => self::inCodeDefaultValueResolution($evaluation),
             EvaluationReason::ConfigStateMissing => self::failedResolution(
                 $evaluation,

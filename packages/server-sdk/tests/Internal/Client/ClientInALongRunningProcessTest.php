@@ -330,6 +330,160 @@ final class ClientInALongRunningProcessTest extends TestCase
         self::assertSame([], $valuesWatched->getArrayCopy());
     }
 
+    public function testAWatchOnAConfigIsCalledWhenOnlyItsPrerequisiteConfigChanged(): void
+    {
+        $prerequisites = ['express-pay' => ['new-checkout']];
+        $this->anotherProcessStores(self::payloadWithPrerequisites(
+            ['express-pay' => 'available', 'new-checkout' => 'off', 'theme' => 'dark'],
+            $prerequisites,
+        ));
+        $client = $this->initializedClient();
+        $updates = self::updatesReceivedBy($client);
+        /** @var \ArrayObject<int, string> $valuesWatched */
+        $valuesWatched = new \ArrayObject();
+        $client->watch('express-pay', 'none', static function (string $value) use ($valuesWatched): void {
+            $valuesWatched->append($value);
+        });
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS + 1;
+        $this->anotherProcessStores(self::payloadWithPrerequisites(
+            ['express-pay' => 'available', 'new-checkout' => 'on', 'theme' => 'dark'],
+            $prerequisites,
+        ));
+
+        $client->getValue('theme', 'light');
+
+        self::assertSame(['available'], $valuesWatched->getArrayCopy());
+        self::assertEquals(
+            [new ConfigsUpdatedEvent(['express-pay', 'new-checkout'], [])],
+            $updates->getArrayCopy(),
+        );
+    }
+
+    public function testConfigsUpdatedNamesEveryConfigThatDependsOnTheChangedConfigThroughAChain(): void
+    {
+        $prerequisites = ['gift-wrap' => ['express-pay'], 'express-pay' => ['new-checkout']];
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(
+                ['new-checkout' => 'off', 'gift-wrap' => 'on', 'express-pay' => 'on', 'theme' => 'dark'],
+                $prerequisites,
+            ),
+            self::payloadWithPrerequisites(
+                ['new-checkout' => 'on', 'gift-wrap' => 'on', 'express-pay' => 'on', 'theme' => 'dark'],
+                $prerequisites,
+            ),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['new-checkout', 'gift-wrap', 'express-pay'], []), $update);
+    }
+
+    public function testConfigsUpdatedNamesAConfigWhoseSecondPrerequisiteIsOnTheChangedConfig(): void
+    {
+        $prerequisites = ['express-pay' => ['theme', 'new-checkout']];
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(
+                ['express-pay' => 'on', 'new-checkout' => 'off', 'theme' => 'on'],
+                $prerequisites,
+            ),
+            self::payloadWithPrerequisites(
+                ['express-pay' => 'on', 'new-checkout' => 'on', 'theme' => 'on'],
+                $prerequisites,
+            ),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['express-pay', 'new-checkout'], []), $update);
+    }
+
+    public function testConfigsUpdatedNamesAConfigWhosePrerequisiteConfigUsesASegmentThatChanged(): void
+    {
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithAConfigDependingOnTheSearchEngineForTheSegmentOfThePlan('pro'),
+            self::payloadWithAConfigDependingOnTheSearchEngineForTheSegmentOfThePlan('enterprise'),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['search-engine', 'search-filters'], []), $update);
+    }
+
+    public function testConfigsUpdatedNamesAConfigWhosePrerequisiteConfigIsGone(): void
+    {
+        $prerequisites = ['express-pay' => ['new-checkout']];
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(['express-pay' => 'on', 'new-checkout' => 'on'], $prerequisites),
+            self::payloadWithPrerequisites(['express-pay' => 'on'], $prerequisites),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['express-pay'], ['new-checkout']), $update);
+    }
+
+    public function testConfigsUpdatedNamesAConfigWhosePrerequisiteConfigIsNew(): void
+    {
+        $prerequisites = ['express-pay' => ['new-checkout']];
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(['express-pay' => 'on'], $prerequisites),
+            self::payloadWithPrerequisites(['express-pay' => 'on', 'new-checkout' => 'on'], $prerequisites),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['express-pay', 'new-checkout'], []), $update);
+    }
+
+    public function testConfigsUpdatedNamesAConfigWhosePrerequisiteConfigWasReplacedByOneWithAnotherId(): void
+    {
+        $prerequisites = ['express-pay' => ['new-checkout']];
+        $payloadWithAReplacedNewCheckout = self::payloadWithPrerequisites(
+            ['express-pay' => 'on', 'new-checkout' => 'on'],
+            $prerequisites,
+        );
+        $payloadWithAReplacedNewCheckout['configs']['new-checkout']['id'] = 'id-of-another-new-checkout';
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(['express-pay' => 'on', 'new-checkout' => 'on'], $prerequisites),
+            $payloadWithAReplacedNewCheckout,
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['express-pay', 'new-checkout'], []), $update);
+    }
+
+    public function testConfigsUpdatedNamesEachOfTwoConfigsThatAreEachOthersPrerequisiteOnce(): void
+    {
+        $prerequisites = ['express-pay' => ['new-checkout'], 'new-checkout' => ['express-pay']];
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(['express-pay' => 'on', 'new-checkout' => 'off'], $prerequisites),
+            self::payloadWithPrerequisites(['express-pay' => 'on', 'new-checkout' => 'on'], $prerequisites),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['express-pay', 'new-checkout'], []), $update);
+    }
+
+    public function testConfigsUpdatedDoesNotNameAPrerequisiteConfigWhenOnlyItsDependentConfigChanged(): void
+    {
+        $prerequisites = ['express-pay' => ['new-checkout']];
+
+        $update = $this->updateReceivedWhenTheStoredPayloadChanges(
+            self::payloadWithPrerequisites(['express-pay' => 'on', 'new-checkout' => 'on'], $prerequisites),
+            self::payloadWithPrerequisites(['express-pay' => 'off', 'new-checkout' => 'on'], $prerequisites),
+        );
+
+        self::assertEquals(new ConfigsUpdatedEvent(['express-pay'], []), $update);
+    }
+
+    public function testAReadEvaluatesAPrerequisiteConfigAfterEveryDefinitionWasRead(): void
+    {
+        $this->anotherProcessStores(self::payloadWithPrerequisites(
+            ['express-pay' => 'available', 'new-checkout' => 'on'],
+            ['express-pay' => ['new-checkout']],
+        ));
+        $client = $this->initializedClient();
+        $client->getAllConfigs(configKeys: ['new-checkout']);
+
+        $value = $client->getValue('express-pay', 'none');
+
+        self::assertSame('available', $value);
+    }
+
     public function testAClientThatInitializedWithoutValuesBecomesReadyOnceAnotherProcessFillsTheLocalStore(): void
     {
         $client = $this->initializedClient([['status' => 503]]);
@@ -359,6 +513,29 @@ final class ClientInALongRunningProcessTest extends TestCase
         $isReady = $client->isReady();
 
         self::assertFalse($isReady);
+    }
+
+    /**
+     * @param array<array-key, mixed> $payloadHeld
+     * @param array<array-key, mixed> $payloadStoredMeanwhile
+     */
+    private function updateReceivedWhenTheStoredPayloadChanges(
+        array $payloadHeld,
+        array $payloadStoredMeanwhile,
+    ): ConfigsUpdatedEvent {
+        $this->anotherProcessStores($payloadHeld);
+        $client = $this->initializedClient();
+        $updates = self::updatesReceivedBy($client);
+        $this->clock->epochMilliseconds += self::FLUSH_INTERVAL_MILLISECONDS + 1;
+        $this->anotherProcessStores($payloadStoredMeanwhile);
+
+        $client->isReady();
+
+        self::assertCount(1, $updates);
+        $update = $updates[0];
+        self::assertInstanceOf(ConfigsUpdatedEvent::class, $update);
+
+        return $update;
     }
 
     /**
@@ -411,7 +588,12 @@ final class ClientInALongRunningProcessTest extends TestCase
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array{
+     *     configs: array<string, array<string, mixed>>,
+     *     segments: array<string, mixed>,
+     *     kind: string,
+     *     timestamp: string,
+     * }
      */
     private static function payloadWithASearchEngineForTheSegmentOfThePlan(string $plan): array
     {
@@ -456,6 +638,55 @@ final class ClientInALongRunningProcessTest extends TestCase
                 ],
             ],
         ];
+
+        return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function payloadWithAConfigDependingOnTheSearchEngineForTheSegmentOfThePlan(string $plan): array
+    {
+        $payload = self::payloadWithASearchEngineForTheSegmentOfThePlan($plan);
+        $payload['configs'] += self::payloadWithPrerequisites(
+            ['search-filters' => 'on', 'theme' => 'dark'],
+            ['search-filters' => ['search-engine']],
+        )['configs'];
+
+        return $payload;
+    }
+
+    /**
+     * @param array<string, string> $defaultTargetingRuleValuesByConfigKey
+     * @param array<string, list<string>> $prerequisiteConfigKeysByConfigKey
+     *
+     * @return array{
+     *     configs: array<string, array<string, mixed>>,
+     *     segments: array<string, mixed>,
+     *     kind: string,
+     *     timestamp: string,
+     * }
+     */
+    private static function payloadWithPrerequisites(
+        array $defaultTargetingRuleValuesByConfigKey,
+        array $prerequisiteConfigKeysByConfigKey,
+    ): array {
+        $payload = self::payloadServing($defaultTargetingRuleValuesByConfigKey);
+        foreach ($prerequisiteConfigKeysByConfigKey as $configKey => $prerequisiteConfigKeys) {
+            $payload['configs'][$configKey]['target'] = [
+                'rules' => [],
+                'defaultValue' => $defaultTargetingRuleValuesByConfigKey[$configKey],
+                'prerequisites' => array_map(
+                    static fn(string $prerequisiteConfigKey): array => [
+                        'configId' => "id-of-{$prerequisiteConfigKey}",
+                        'operator' => 'is one of',
+                        'targetValues' => ['on'],
+                    ],
+                    $prerequisiteConfigKeys,
+                ),
+                'prerequisitesNotMetValue' => 'not-met',
+            ];
+        }
 
         return $payload;
     }
