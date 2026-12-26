@@ -1,0 +1,35 @@
+name: sample-audit
+
+# Kept off the push path: a new advisory on a sample's dependency says nothing about the change being pushed. A
+# failed run lists every sample dependency to update.
+on:
+  schedule:
+    - cron: "23 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  audit-samples:
+    name: Audit the sample apps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.3"
+          extensions: curl, pcntl
+          tools: composer
+          coverage: none
+        env:
+          update: true
+
+      - run: make verify-php
+      - run: make audit-samples

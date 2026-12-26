@@ -1,5 +1,5 @@
 .PHONY: install hooks verify-php verify-lock format lint test test-lowest test-release samples samples-local \
-	check-floor audit benchmark check check-all clean
+	check-floor audit audit-samples benchmark check check-all clean
 
 # Every package this repository publishes, each in a directory under packages/ named after its Composer
 # package. Narrow a target to one of them with, for example, `make test PACKAGES=server-sdk`.
@@ -10,7 +10,7 @@ PACKAGES := server-sdk openfeature-server-provider
 SAMPLES := samples/server-sdk/slim samples/server-sdk/laravel samples/openfeature-server-provider/slim
 
 # Every Composer project in this repository: the packages, then the samples. `install`, `verify-lock`, `format`,
-# `lint`, `audit` and `clean` run on each of them; `test` and `test-lowest` run on the packages only.
+# `lint` and `clean` run on each of them; `test`, `test-lowest` and `audit` run on the packages only.
 PROJECTS := $(addprefix packages/,$(PACKAGES)) $(SAMPLES)
 
 # The official image of the oldest PHP line the packages support. `check-floor` runs the lint and the suites
@@ -141,10 +141,21 @@ check-floor:
 		&& make -C /work verify-php lint test samples samples-local'
 
 audit:
-	@for project in $(PROJECTS); do \
-		printf '\n\033[1m==> audit %s\033[0m\n' "$$project"; \
-		(cd "$$project" && composer audit --locked) || exit 1; \
+	@for package in $(PACKAGES); do \
+		printf '\n\033[1m==> audit %s\033[0m\n' "$$package"; \
+		(cd "packages/$$package" && composer audit --locked) || exit 1; \
 	done
+
+# The same audit of each sample. A new advisory on a sample's dependency says nothing about the change being
+# pushed, so check-all leaves this out and the daily sample-audit workflow runs it. It audits every sample before
+# it fails, so one run lists everything there is to update.
+audit-samples:
+	@failed=0; \
+	for sample in $(SAMPLES); do \
+		printf '\n\033[1m==> audit %s\033[0m\n' "$$sample"; \
+		(cd "$$sample" && composer audit --locked) || failed=1; \
+	done; \
+	exit "$$failed"
 
 # What the server SDK costs a request: createClient, initialize(), reads and dispose() in a new PHP process
 # for each request, against a local store that holds CONFIGS configs with rules and segments. It connects
@@ -157,7 +168,7 @@ benchmark:
 # The fast loop while working.
 check: lint test
 
-# Everything CI runs. The pre-push hook calls this.
+# Everything CI runs on a push. The pre-push hook calls this.
 check-all: verify-php verify-lock test test-lowest test-release samples samples-local check-floor audit
 	@printf '\n\033[1m✓ all checks passed\033[0m\n'
 

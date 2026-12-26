@@ -51,11 +51,12 @@ make test-release  # the release scripts, against throwaway repositories
 make samples       # PHPStan and the samples' suites, against the released packages they require
 make samples-local # the same, against the packages in this working tree
 make check-floor   # lint and the suites on PHP 8.3, in Docker
-make check-all     # everything CI runs
+make check-all     # everything CI runs on a push
+make audit-samples # known vulnerabilities in the samples' dependencies, daily in CI
 ```
 
 Targets that run per package take `PACKAGES`, so `make test PACKAGES=server-sdk` runs one suite.
-`make install`, `lint`, `format`, `verify-lock` and `audit` also run on every sample.
+`make install`, `lint`, `format` and `verify-lock` also run on every sample.
 
 `make lint` runs PHP-CS-Fixer in dry-run mode with the PER coding style, then PHPStan at its strictest
 level with no baseline; a finding is fixed, not ignored. `make format` applies PHP-CS-Fixer's fixes.
@@ -69,7 +70,9 @@ call in them during `make lint`, which is how the types a caller's static analys
 
 `make verify-php` prints the version of the PHP that runs it and fails when that release lacks the CVE
 fixes above; every CI job runs it first. `make verify-lock` fails when a `composer.lock` no longer
-matches its `composer.json`. `make audit` runs `composer audit` against each lock file.
+matches its `composer.json`. `make audit` runs `composer audit` against each package's
+lock file. `make audit-samples` does the same for the samples: the `sample-audit` workflow runs it once a day,
+and neither a push nor `make check-all` does, so a new advisory on a sample's dependency never blocks a push.
 
 `make test-lowest` runs the suites against the lowest version of every dependency that each
 `composer.json` allows, installed in a throwaway directory, so the committed lock files stay as they

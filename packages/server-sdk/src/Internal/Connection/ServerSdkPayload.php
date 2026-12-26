@@ -20,7 +20,7 @@ final class ServerSdkPayload
     private bool $isEveryConfigRead = false;
 
     /** @var array<array-key, string>|null */
-    private ?array $configKeysById = null;
+    private ?array $newestConfigKeysById = null;
 
     /** @var array<string, Segment>|null */
     private ?array $segmentsRead = null;
@@ -76,8 +76,8 @@ final class ServerSdkPayload
 
     public function configWithId(string $configId, LoggerInterface $logger): ?ConfigDefinition
     {
-        $this->configKeysById ??= $this->configKeysById();
-        $configKey = $this->configKeysById[$configId] ?? null;
+        $this->newestConfigKeysById ??= $this->newestConfigKeysById();
+        $configKey = $this->newestConfigKeysById[$configId] ?? null;
 
         return $configKey === null ? null : $this->configWithKey($configKey, $logger);
     }
@@ -91,6 +91,7 @@ final class ServerSdkPayload
             return $this->configsRead;
         }
 
+        $this->newestConfigKeysById ??= $this->newestConfigKeysById();
         $configsInTheOrderOfThePayload = [];
         foreach (array_keys($this->wireConfigsNotAllReadYet) as $configKey) {
             $definition = $this->configWithKey((string) $configKey, $logger);
@@ -210,25 +211,25 @@ final class ServerSdkPayload
     /**
      * @return array<array-key, string>
      */
-    private function configKeysById(): array
+    private function newestConfigKeysById(): array
     {
-        $configKeysById = [];
+        $newestConfigKeysById = [];
         if ($this->isEveryConfigRead) {
             foreach ($this->configsRead as $configKey => $definition) {
-                $configKeysById[$definition->id] = (string) $configKey;
+                $newestConfigKeysById[$definition->id] = (string) $configKey;
             }
 
-            return $configKeysById;
+            return $newestConfigKeysById;
         }
 
         foreach ($this->wireConfigsNotAllReadYet as $configKey => $wireConfig) {
             $configId = ServerSdkPayloadParser::configIdIn($wireConfig);
             if ($configId !== null) {
-                $configKeysById[$configId] = (string) $configKey;
+                $newestConfigKeysById[$configId] = (string) $configKey;
             }
         }
 
-        return $configKeysById;
+        return $newestConfigKeysById;
     }
 
     private function readTheWireConfigWithKey(string $configKey, LoggerInterface $logger): void

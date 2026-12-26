@@ -55,13 +55,24 @@ final readonly class StoredPayload
         foreach (['configs', 'segments'] as $payloadSection) {
             $storedSection = $storedPayload->payload[$payloadSection] ?? null;
             $receivedSection = $receivedPayload[$payloadSection] ?? null;
-            $mergedPayload[$payloadSection] = array_replace(
+            $mergedPayload[$payloadSection] = self::withReceivedDefinitionsLast(
                 is_array($storedSection) ? $storedSection : [],
                 is_array($receivedSection) ? $receivedSection : [],
             );
         }
 
         return $mergedPayload;
+    }
+
+    /**
+     * @param array<array-key, mixed> $storedDefinitions
+     * @param array<array-key, mixed> $receivedDefinitions
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function withReceivedDefinitionsLast(array $storedDefinitions, array $receivedDefinitions): array
+    {
+        return array_diff_key($storedDefinitions, $receivedDefinitions) + $receivedDefinitions;
     }
 
     /**

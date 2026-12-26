@@ -470,6 +470,119 @@ final class ClientInALongRunningProcessTest extends TestCase
         self::assertEquals(new ConfigsUpdatedEvent(['express-pay'], []), $update);
     }
 
+    public function testAPrerequisiteOnARenamedConfigIsCheckedAgainstTheDeltaThatCarriedOnlyItsCurrentKey(): void
+    {
+        $payload = self::payloadWithPrerequisites(
+            ['express-pay' => 'on', 'new-checkout' => 'off'],
+            ['express-pay' => ['new-checkout']],
+        );
+        $payload['configs']['old-checkout'] = ['key' => 'old-checkout'] + $payload['configs']['new-checkout'];
+        $this->anotherProcessStores($payload);
+        $client = $this->initializedClient([
+            ['status' => 200, 'body' => self::deltaServing(['new-checkout' => 'on'])],
+        ]);
+
+        $this->clock->epochMilliseconds += 60_001;
+        $client->isReady();
+
+        self::assertSame('on', $client->getValue('new-checkout', 'none'));
+        self::assertSame('on', $client->getValue('express-pay', 'none'));
+    }
+
+    public function testAPrerequisiteOnARenamedConfigIsStillCheckedAgainstItsNewestDefinitionAfterADeltaOfAnotherConfig(): void
+    {
+        $payload = self::payloadWithPrerequisites(
+            ['express-pay' => 'on', 'new-checkout' => 'off'],
+            ['express-pay' => ['new-checkout']],
+        );
+        $payload['configs']['old-checkout'] = ['key' => 'old-checkout'] + $payload['configs']['new-checkout'];
+        $this->anotherProcessStores($payload);
+        $client = $this->initializedClient([
+            ['status' => 200, 'body' => self::deltaServing(['new-checkout' => 'on'])],
+            ['status' => 200, 'body' => self::deltaServing(['theme' => 'dark'])],
+        ]);
+
+        $this->clock->epochMilliseconds += 60_001;
+        $client->isReady();
+        $this->clock->epochMilliseconds += 60_001;
+        $client->isReady();
+
+        self::assertSame('dark', $client->getValue('theme', 'none'));
+        self::assertSame('on', $client->getValue('express-pay', 'none'));
+    }
+
+    public function testTheOldKeyOfARenamedConfigIsStillServedAfterADeltaThatCarriesOnlyItsNewKey(): void
+    {
+        $payload = self::payloadServing(['old-checkout' => 'on']);
+        $payload['configs']['old-checkout']['id'] = 'id-of-new-checkout';
+        $this->anotherProcessStores($payload);
+        $client = $this->initializedClient([
+            ['status' => 200, 'body' => self::deltaServing(['new-checkout' => 'on'])],
+        ]);
+
+        $this->clock->epochMilliseconds += 60_001;
+        $client->isReady();
+
+        self::assertSame('on', $client->getValue('new-checkout', 'none'));
+        self::assertSame('on', $client->getValue('old-checkout', 'none'));
+    }
+
+    public function testAPrerequisiteIsNotMetOnceItsConfigsKeyBelongsToAConfigWithAnotherId(): void
+    {
+        $this->anotherProcessStores(self::payloadWithPrerequisites(
+            ['express-pay' => 'on', 'new-checkout' => 'on'],
+            ['express-pay' => ['new-checkout']],
+        ));
+        $deltaWithAReplacedNewCheckout = self::deltaServing(['new-checkout' => 'on']);
+        $deltaWithAReplacedNewCheckout['configs']['new-checkout']['id'] = 'id-of-another-config';
+        $client = $this->initializedClient([
+            ['status' => 200, 'body' => $deltaWithAReplacedNewCheckout],
+        ]);
+
+        $this->clock->epochMilliseconds += 60_001;
+        $client->isReady();
+
+        self::assertSame('on', $client->getValue('new-checkout', 'none'));
+        self::assertSame('not-met', $client->getValue('express-pay', 'none'));
+    }
+
+    public function testAPrerequisiteIsNotMetWhenTheNewestDefinitionOfItsRenamedConfigCannotBeRead(): void
+    {
+        $payload = self::payloadWithPrerequisites(
+            ['express-pay' => 'on', 'new-checkout' => 'on'],
+            ['express-pay' => ['new-checkout']],
+        );
+        $payload['configs']['old-checkout'] = ['key' => 'old-checkout'] + $payload['configs']['new-checkout'];
+        $this->anotherProcessStores($payload);
+        $deltaWithAnUnreadableNewCheckout = self::deltaServing(['new-checkout' => 'on']);
+        unset($deltaWithAnUnreadableNewCheckout['configs']['new-checkout']['target']);
+        $client = $this->initializedClient([['status' => 200, 'body' => $deltaWithAnUnreadableNewCheckout]]);
+
+        $this->clock->epochMilliseconds += 60_001;
+        $value = $client->getValue('express-pay', 'none');
+
+        self::assertSame('not-met', $value);
+    }
+
+    public function testAPrerequisiteIsNotMetWhenTheNewestDefinitionOfItsRenamedConfigCannotBeReadAfterEveryDefinitionWasRead(): void
+    {
+        $payload = self::payloadWithPrerequisites(
+            ['express-pay' => 'on', 'new-checkout' => 'on'],
+            ['express-pay' => ['new-checkout']],
+        );
+        $payload['configs']['old-checkout'] = ['key' => 'old-checkout'] + $payload['configs']['new-checkout'];
+        $this->anotherProcessStores($payload);
+        $deltaWithAnUnreadableNewCheckout = self::deltaServing(['new-checkout' => 'on']);
+        unset($deltaWithAnUnreadableNewCheckout['configs']['new-checkout']['target']);
+        $client = $this->initializedClient([['status' => 200, 'body' => $deltaWithAnUnreadableNewCheckout]]);
+
+        $this->clock->epochMilliseconds += 60_001;
+        $client->getAllConfigs();
+        $value = $client->getValue('express-pay', 'none');
+
+        self::assertSame('not-met', $value);
+    }
+
     public function testAReadEvaluatesAPrerequisiteConfigAfterEveryDefinitionWasRead(): void
     {
         $this->anotherProcessStores(self::payloadWithPrerequisites(
@@ -550,6 +663,24 @@ final class ClientInALongRunningProcessTest extends TestCase
         });
 
         return $updates;
+    }
+
+    /**
+     * @param array<string, string> $defaultTargetingRuleValuesByConfigKey
+     *
+     * @return array{
+     *     configs: array<string, array<string, mixed>>,
+     *     segments: array<string, mixed>,
+     *     kind: string,
+     *     timestamp: string,
+     * }
+     */
+    private static function deltaServing(array $defaultTargetingRuleValuesByConfigKey): array
+    {
+        $delta = self::payloadServing($defaultTargetingRuleValuesByConfigKey);
+        $delta['kind'] = 'delta';
+
+        return $delta;
     }
 
     /**

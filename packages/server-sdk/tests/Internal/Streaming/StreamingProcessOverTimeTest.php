@@ -491,7 +491,7 @@ final class StreamingProcessOverTimeTest extends TestCase
         ));
         $this->advanceUntil($streamingProcess, fn(): bool => $this->storedPageSize() === '50');
 
-        self::assertSame(['page-size', 'banner'], $this->storedConfigKeys());
+        self::assertEqualsCanonicalizing(['page-size', 'banner'], $this->storedConfigKeys());
     }
 
     public function testAFullPayloadReplacesTheStoredPayloadSoTheConfigsItDoesNotNameAreGone(): void
