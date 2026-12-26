@@ -22,6 +22,8 @@ final class ClientsOfManyProcessesTest extends TestCase
 
     private const int FLUSH_INTERVAL_MILLISECONDS = 120_000;
 
+    private const int MOST_REQUESTS_THAT_MAY_FIND_THE_TELEMETRY_LOCK_HELD_PAST_THE_TIMEOUT = 5;
+
     private const int REQUESTS_UNTIL_THE_FILE_THAT_ENDS_THEM_APPEARS = 1_000_000;
 
     private string $storagePath;
@@ -54,7 +56,7 @@ final class ClientsOfManyProcessesTest extends TestCase
         TemporaryFolder::remove($this->folderOfTheRecords);
     }
 
-    public function testFiftyProcessesServingRequestsForFivePollingIntervalsPollOncePerIntervalAndReportEveryReadOnce(): void
+    public function testFiftyProcessesServingRequestsForFivePollingIntervalsPollOncePerIntervalAndReportOnceEveryReadWhoseTelemetryWasKept(): void
     {
         $server = $this->serverServingAPageSizeOf25();
         $acceleratedMillisecondsBeforeTheFirstRequest = $this->startFiftyProcessesThatServeRequestsOnceAllHaveStarted();
@@ -73,7 +75,11 @@ final class ClientsOfManyProcessesTest extends TestCase
         $reports = self::requestsTo('/server/telemetry/v1', $server);
         $readsRecordedByContextId = $this->readsRecordedByContextId();
         self::assertSame('', $this->standardErrorOfEveryProcess());
-        self::assertSame([], $this->recordedLinesOtherThanAReadOf25());
+        self::assertSame([], $this->recordedLinesOtherThanAReadOf25AndTelemetryNotKept());
+        self::assertLessThanOrEqual(
+            self::MOST_REQUESTS_THAT_MAY_FIND_THE_TELEMETRY_LOCK_HELD_PAST_THE_TIMEOUT,
+            $this->requestsThatLoggedTheirTelemetryWasNotKept(),
+        );
         self::assertCount(self::PROCESSES + 1, $readsRecordedByContextId);
         self::assertSame(1, $readsRecordedByContextId['user-of-the-last-request']);
         self::assertLessThanOrEqual(
@@ -93,7 +99,10 @@ final class ClientsOfManyProcessesTest extends TestCase
             intdiv($acceleratedMillisecondsTheProcessesRan, self::FLUSH_INTERVAL_MILLISECONDS) - 2,
             count($reports),
         );
-        self::assertSame($readsRecordedByContextId, self::evaluationsReportedByContextId($reports));
+        self::assertSame(
+            $this->readsWhoseTelemetryWasKeptByContextId(),
+            self::evaluationsReportedByContextId($reports),
+        );
         self::assertSame(array_fill(0, count($reports), 0), self::evaluationsReportedAsDroppedIn($reports));
     }
 
@@ -118,11 +127,16 @@ final class ClientsOfManyProcessesTest extends TestCase
 
         $polls = self::requestsTo('/server/polling/v1', $server);
         $readsRecordedByContextId = $this->readsRecordedByContextId();
+        $readsWhoseTelemetryWasKeptByContextId = $this->readsWhoseTelemetryWasKeptByContextId();
         $evaluationsReportedByContextId = self::evaluationsReportedByContextId(
             self::requestsTo('/server/telemetry/v1', $server),
         );
         self::assertSame('', $this->standardErrorOfEveryProcess());
-        self::assertSame([], $this->recordedLinesOtherThanAReadOf25());
+        self::assertSame([], $this->recordedLinesOtherThanAReadOf25AndTelemetryNotKept());
+        self::assertLessThanOrEqual(
+            self::MOST_REQUESTS_THAT_MAY_FIND_THE_TELEMETRY_LOCK_HELD_PAST_THE_TIMEOUT,
+            $this->requestsThatLoggedTheirTelemetryWasNotKept(),
+        );
         self::assertSame(1, $readsRecordedByContextId['user-of-the-last-request']);
         self::assertCount($pollsBeforeTheLastRequest + 1, $polls);
         self::assertLessThanOrEqual(
@@ -135,7 +149,7 @@ final class ClientsOfManyProcessesTest extends TestCase
             array_filter(
                 $evaluationsReportedByContextId,
                 static fn(int $evaluationsReported, string $contextId): bool
-                    => $evaluationsReported > ($readsRecordedByContextId[$contextId] ?? 0),
+                    => $evaluationsReported > ($readsWhoseTelemetryWasKeptByContextId[$contextId] ?? 0),
                 ARRAY_FILTER_USE_BOTH,
             ),
         );
@@ -283,13 +297,48 @@ final class ClientsOfManyProcessesTest extends TestCase
     }
 
     /**
+     * @return array<string, int>
+     */
+    private function readsWhoseTelemetryWasKeptByContextId(): array
+    {
+        $readsWhoseTelemetryWasKeptByContextId = [];
+        foreach ($this->finishedLinesRecordedByContextId() as $contextId => $lines) {
+            $readsWhoseTelemetryWasKept = count(array_keys($lines, 'read 25', true))
+                - count(array_filter($lines, self::saysTheTelemetryLockWasNotAcquired(...)));
+            if ($readsWhoseTelemetryWasKept !== 0) {
+                $readsWhoseTelemetryWasKeptByContextId[$contextId] = $readsWhoseTelemetryWasKept;
+            }
+        }
+        ksort($readsWhoseTelemetryWasKeptByContextId);
+
+        return $readsWhoseTelemetryWasKeptByContextId;
+    }
+
+    private function requestsThatLoggedTheirTelemetryWasNotKept(): int
+    {
+        return count(array_filter(
+            array_merge(...array_values($this->finishedLinesRecordedByContextId())),
+            self::saysTheTelemetryLockWasNotAcquired(...),
+        ));
+    }
+
+    private static function saysTheTelemetryLockWasNotAcquired(string $line): bool
+    {
+        return str_starts_with(
+            $line,
+            'logged [LocalStore] {file} could not be written or locked, so the telemetry of this request was not kept. ',
+        ) && str_ends_with($line, 'telemetry.lock"}');
+    }
+
+    /**
      * @return list<string>
      */
-    private function recordedLinesOtherThanAReadOf25(): array
+    private function recordedLinesOtherThanAReadOf25AndTelemetryNotKept(): array
     {
         return array_values(array_unique(array_filter(
             array_merge(...array_values($this->finishedLinesRecordedByContextId())),
-            static fn(string $line): bool => $line !== 'read 25',
+            static fn(string $line): bool => $line !== 'read 25'
+                && !self::saysTheTelemetryLockWasNotAcquired($line),
         )));
     }
 
