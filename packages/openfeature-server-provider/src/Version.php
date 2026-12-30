@@ -9,7 +9,7 @@ namespace ConfigDirector\OpenFeature;
  */
 final class Version
 {
-    public const string CURRENT = '0.2.0';
+    public const string CURRENT = '0.3.0';
 
     private function __construct() {}
 }

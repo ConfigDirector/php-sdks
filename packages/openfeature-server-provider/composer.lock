@@ -4,15 +4,15 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "3d62f6c4a3a3076de33a94329a56cfc6",
+    "content-hash": "152e34374c725d80c8dc1c021ac23059",
     "packages": [
         {
             "name": "configdirector/server-sdk",
-            "version": "0.2.0",
+            "version": "0.3.0",
             "dist": {
                 "type": "path",
                 "url": "../server-sdk",
-                "reference": "c5d5954d94375e569456e6b495f4ee3d04bb05f4"
+                "reference": "5a32ef42f69a0b15e276742d5b3781fe27223996"
             },
             "require": {
                 "ext-curl": "*",
